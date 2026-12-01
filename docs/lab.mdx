@@ -54,7 +54,7 @@ what keeps personal memories personal: there is no API-key login.
 | Storage | Meilisearch on `127.0.0.1` | Your team's Meilisearch instance, through the Lab API |
 | Who reads it | You | Your team (team memories), you (personal memories) |
 | Scope | Absolute project path | The repository's git remote, e.g. `github.com/org/repo` |
-| Crawler | On | Off, unless `[lab] crawl = true` |
+| Crawler | On, into the local index | On, as personal memories (`[lab] crawl = false` turns it off) |
 | Entities, relations, history | Yes | Not yet |
 | Engine download, migrations, watchdog | Yes | None |
 
@@ -92,11 +92,15 @@ Recall in `github.com/org/repo` also returns memories scoped `github.com/org`,
 
 ## The crawler
 
-The crawler is **off** in Lab mode. With `[lab] crawl = true` it walks the same
-roots with the same deny globs and size limit as in local mode, and pushes each
-file as a **personal** memory keyed by its absolute path (a changed file
+The crawler stays **on** in Lab mode. It walks the same roots with the same
+deny globs and size limit as in local mode, and pushes each file as a **personal** memory keyed by its absolute path (a changed file
 replaces its memory, a deleted file deletes it). A local state file
 (`lab-crawl-state.json`) keeps unchanged files from being sent again.
+
+Crawled files leave this machine: they are stored in your team's Meilisearch
+instance, where only you read them through the Lab. To keep them local, set
+`[lab] crawl = false`; the crawler then does not run in Lab mode. Signed out,
+memd crawls into its local index as before.
 
 ## Privacy
 

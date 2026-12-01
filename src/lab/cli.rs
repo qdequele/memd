@@ -48,6 +48,13 @@ pub async fn login(url: Option<String>, flow: Option<oauth::Flow>) -> Result<()>
     cfg.save()?;
     println!("✓ signed in to Meilisearch Lab ({url})");
     println!("✓ Lab mode on: memories are now stored in your team's Meilisearch instance");
+    if cfg.lab.crawl {
+        println!(
+            "✓ crawler on: the files it indexes are pushed as personal memories (`[lab] crawl = false` keeps them on this machine)"
+        );
+    } else {
+        println!("  crawler off in Lab mode (`[lab] crawl = false`)");
+    }
     match settings {
         Ok(s) => print_settings(&s),
         Err(e) => println!("⚠ could not read the Memory settings: {e:#}"),
@@ -655,7 +662,7 @@ pub async fn doctor(cfg: &Config) -> Result<()> {
 pub async fn crawl_run(cfg: &Config, reset: bool) -> Result<()> {
     if !cfg.lab.crawl {
         println!(
-            "The crawler is off in Lab mode. Set `[lab] crawl = true` in {} to push crawled files as personal memories.",
+            "The crawler is turned off in Lab mode: `[lab] crawl = false` in {}. Set it to `true` to push crawled files as personal memories.",
             paths::config_file()?.display()
         );
         return Ok(());
