@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/qdequele/memd/compare/v0.4.1...v0.5.0) (2026-12-01)
+
+
+### Features
+
+* **lab:** add Meilisearch Lab mode ([a86e95e](https://github.com/qdequele/memd/commit/a86e95e227221879c49b3392c028987fb33cc6ec))
+* **lab:** Meilisearch Lab mode, with an OAuth login and a one-line install ([6fd9f22](https://github.com/qdequele/memd/commit/6fd9f2292d402e8dc0d3d0e5947ae2b53edede5e))
+* **lab:** memd login is OAuth only ([4a51a79](https://github.com/qdequele/memd/commit/4a51a79d0f5df81a822d44a00eae73375afec4b9))
+* **lab:** MEMD_LAB / MEMD_LAB_URL in the installers ([0162c6f](https://github.com/qdequele/memd/commit/0162c6f41ba3651fdadf261dc5af43a550d9cfae))
+* **lab:** sign in with a code from a machine with no browser ([b9c3203](https://github.com/qdequele/memd/commit/b9c32038c5d5c1b4d3a1dd67b199f8611d4b3e0f))
+
+
+### Bug Fixes
+
+* **lab:** auto-captured turns are always personal ([8dd0014](https://github.com/qdequele/memd/commit/8dd0014094677a1d75796922fc5aecd71fef721b))
+
 ## [0.4.1](https://github.com/qdequele/memd/compare/v0.4.0...v0.4.1) (2026-10-09)
 
 
