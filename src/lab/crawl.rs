@@ -1,4 +1,4 @@
-//! Lab-mode crawler (opt-in with `[lab] crawl = true`).
+//! Lab-mode crawler (on by default; `[lab] crawl = false` turns it off).
 //!
 //! Walks the same roots with the same deny globs, exclusions and size limit as
 //! the local crawler, and pushes qualifying files to the Lab as personal

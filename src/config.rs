@@ -100,7 +100,8 @@ pub struct LabConfig {
     pub enabled: bool,
     /// Lab API base URL.
     pub url: String,
-    /// Push crawled files to the Lab as personal memories (off by default).
+    /// Push crawled files to the Lab as personal memories. On by default;
+    /// `crawl = false` keeps files on this machine.
     pub crawl: bool,
 }
 
@@ -109,7 +110,7 @@ impl Default for LabConfig {
         Self {
             enabled: false,
             url: DEFAULT_LAB_URL.to_string(),
-            crawl: false,
+            crawl: true,
         }
     }
 }
@@ -267,15 +268,17 @@ mod tests {
     }
 
     #[test]
-    fn lab_defaults_to_off_with_the_public_url() {
+    fn lab_defaults_to_off_with_the_public_url_and_the_crawler_on() {
         let cfg: Config = toml::from_str("[update]\nauto = true\n").unwrap();
         assert!(!cfg.lab.enabled);
-        assert!(!cfg.lab.crawl);
+        assert!(cfg.lab.crawl);
         assert_eq!(cfg.lab.url, DEFAULT_LAB_URL);
         let cfg: Config =
             toml::from_str("[lab]\nenabled = true\nurl = \"http://127.0.0.1:3000\"\n").unwrap();
         assert!(cfg.lab.enabled);
         assert_eq!(cfg.lab.url, "http://127.0.0.1:3000");
+        assert!(cfg.lab.crawl);
+        let cfg: Config = toml::from_str("[lab]\nenabled = true\ncrawl = false\n").unwrap();
         assert!(!cfg.lab.crawl);
     }
 

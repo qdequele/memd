@@ -184,8 +184,8 @@ What changes:
 - **Portable scopes.** A project path becomes its git `origin` remote
   (`github.com/org/repo`), so teammates share one scope. A project with no
   remote keeps its local path and its memories are always personal.
-- **The crawler is opt-in.** It is off in Lab mode; with `[lab] crawl = true`
-  it pushes the files it indexes as **personal** memories.
+- **The crawler stays on.** In Lab mode it pushes the files it indexes as
+  **personal** memories; `[lab] crawl = false` turns it off.
 - **Local-only features** (entities, relations, history, engine commands) are
   not available yet in Lab mode.
 
@@ -262,7 +262,7 @@ reconcile_secs = 3600
 [lab]
 enabled = false          # set by `memd login` / `memd logout`
 url = "https://api.lab.meilisearch.com"
-crawl = false            # Lab mode: push crawled files as personal memories
+crawl = true             # Lab mode: push crawled files as personal memories
 ```
 
 ---

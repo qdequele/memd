@@ -129,8 +129,8 @@ pub async fn serve() -> Result<()> {
 }
 
 /// The daemon in Lab mode: no Meilisearch, no engine update or watchdog. The
-/// MCP endpoint talks to the Lab Memory API; the crawler runs only with
-/// `[lab] crawl = true`; memd's own self-update still runs.
+/// MCP endpoint talks to the Lab Memory API; the crawler pushes files as personal
+/// memories unless `[lab] crawl = false`; memd's own self-update still runs.
 async fn serve_lab(cfg: Config, guard: tracing_appender::non_blocking::WorkerGuard) -> Result<()> {
     tracing::info!(
         "memd daemon starting in Lab mode (pid {}), Lab {}",
@@ -152,7 +152,7 @@ async fn serve_lab(cfg: Config, guard: tracing_appender::non_blocking::WorkerGua
             }
         }))
     } else {
-        tracing::info!("crawler off in Lab mode (set [lab] crawl = true to push files)");
+        tracing::info!("crawler off in Lab mode ([lab] crawl = false)");
         None
     };
 

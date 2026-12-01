@@ -36,7 +36,7 @@ auto = true              # daily GitHub check; set to false to update only via `
 [lab]
 enabled = false          # Meilisearch Lab mode; set by `memd login` / `memd logout`
 url = "https://api.lab.meilisearch.com"
-crawl = false            # Lab mode: push crawled files as personal memories
+crawl = true             # Lab mode: push crawled files as personal memories
 ```
 
 ## `[update]`
@@ -51,7 +51,7 @@ crawl = false            # Lab mode: push crawled files as personal memories
 |-----|---------|-------------|
 | `enabled` | `false` | Use the [Meilisearch Lab](/lab) Memory API instead of a local Meilisearch. `memd login` sets it to `true`, `memd logout` back to `false`. |
 | `url` | `https://api.lab.meilisearch.com` | Lab API base URL (`memd login --url` changes it). |
-| `crawl` | `false` | In Lab mode, push the files the crawler indexes as **personal** memories. Off by default: the crawler does not run in Lab mode. |
+| `crawl` | `true` | In Lab mode, push the files the crawler indexes as **personal** memories. `false`: the crawler does not run in Lab mode. |
 
 Tokens never go in `config.toml`: they live in
 `~/.config/memd/lab-credentials.json` (mode `0600`).
