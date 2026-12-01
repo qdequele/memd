@@ -223,6 +223,13 @@ enum Command {
         /// Lab API base URL (default: the `[lab] url` config value).
         #[arg(long)]
         url: Option<String>,
+        /// Sign in with a code typed on any device (RFC 8628), for a machine
+        /// with no browser (SSH). The default when memd sees no way to open one.
+        #[arg(long, conflicts_with = "browser")]
+        device: bool,
+        /// Sign in in a browser on this machine, even when memd sees none.
+        #[arg(long)]
+        browser: bool,
     },
     /// Sign out of Meilisearch Lab and go back to local mode.
     Logout,
@@ -501,7 +508,53 @@ async fn run(command: Command) -> anyhow::Result<()> {
         Command::Setup { no_hooks, agents } => cli::setup(no_hooks, agents).await,
         Command::Doctor { fix } => cli::doctor(fix).await,
         Command::Update { check } => cli::update(check).await,
-        Command::Login { url } => lab::cli::login(url).await,
+        Command::Login {
+            url,
+            device,
+            browser,
+        } => {
+            let flow = match (device, browser) {
+                (true, _) => Some(lab::oauth::Flow::Device),
+                (_, true) => Some(lab::oauth::Flow::Browser),
+                _ => None,
+            };
+            lab::cli::login(url, flow).await
+        }
         Command::Logout => lab::cli::logout().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_takes_device_or_browser_but_not_both() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|c| c.command);
+        assert!(matches!(
+            parse(&["memd", "login", "--device", "--url", "https://lab.example"]),
+            Ok(Command::Login {
+                device: true,
+                browser: false,
+                url: Some(_)
+            })
+        ));
+        assert!(matches!(
+            parse(&["memd", "login", "--browser"]),
+            Ok(Command::Login {
+                device: false,
+                browser: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["memd", "login"]),
+            Ok(Command::Login {
+                device: false,
+                browser: false,
+                url: None
+            })
+        ));
+        assert!(parse(&["memd", "login", "--device", "--browser"]).is_err());
     }
 }

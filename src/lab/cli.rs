@@ -14,9 +14,11 @@ use std::path::PathBuf;
 
 // --- login / logout ------------------------------------------------------------
 
-/// `memd login [--url]`: the browser sign-in (OAuth). memd acts as the person
-/// who signed in, so personal memories work; there is no API-key login.
-pub async fn login(url: Option<String>) -> Result<()> {
+/// `memd login [--url] [--device | --browser]`: the OAuth sign-in, in the
+/// browser or with a code typed on any device (picked from the environment
+/// unless forced). memd acts as the person who signed in, so personal
+/// memories work; there is no API-key login.
+pub async fn login(url: Option<String>, flow: Option<oauth::Flow>) -> Result<()> {
     let mut cfg = Config::load_or_init()?;
     let url = url
         .unwrap_or_else(|| cfg.lab.url.clone())
@@ -26,7 +28,14 @@ pub async fn login(url: Option<String>) -> Result<()> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         bail!("--url must be an http(s) URL, got `{url}`");
     }
-    let creds = oauth::login(&url).await?;
+    // Nothing is saved until the tokens are in hand; Ctrl-C before that
+    // leaves everything as it was. Once tokio handles SIGINT it does so for
+    // the rest of the process, so the saves below are not cut halfway.
+    let env = oauth::BrowserEnv::from_process();
+    let creds = tokio::select! {
+        r = oauth::login(&url, flow, &env) => r?,
+        _ = tokio::signal::ctrl_c() => bail!("sign-in cancelled; nothing was saved"),
+    };
 
     let client = LabClient::new(&url, Some(creds.clone()), None);
     let settings = client.settings().await;

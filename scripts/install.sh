@@ -8,11 +8,17 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
 #
+# On a machine with no browser (SSH), add MEMD_LAB_DEVICE=1 to sign in with a
+# code typed on any device (memd also picks it on its own over SSH).
+#
 # Env overrides:
 #   MEMD_VERSION   release tag to install (default: latest)
 #   MEMD_NO_SETUP  set to "1" to skip running `memd setup`
 #   MEMD_LAB       set to "1" to run `memd login` (Meilisearch Lab) before setup
 #   MEMD_LAB_URL   Lab API URL for `memd login --url` (implies MEMD_LAB=1)
+#   MEMD_LAB_DEVICE set to "1" to sign in with a code (`memd login --device`), for
+#                  a machine with no browser (implies MEMD_LAB=1). Without it,
+#                  `memd login` picks the code sign-in itself over SSH.
 set -euo pipefail
 
 REPO="qdequele/memd"
@@ -63,16 +69,19 @@ if [ ! -t 0 ] && [ -r /dev/tty ] && (exec </dev/tty) 2>/dev/null; then
 fi
 
 # --- Meilisearch Lab login (optional) -----------------------------------------
-if [ -n "${MEMD_LAB_URL:-}" ]; then
+if [ -n "${MEMD_LAB_URL:-}" ] || [ "${MEMD_LAB_DEVICE:-0}" = "1" ]; then
   MEMD_LAB=1
 fi
 if [ "${MEMD_LAB:-0}" = "1" ]; then
   echo "==> Signing in to Meilisearch Lab ('memd login')…"
+  login_args=()
   if [ -n "${MEMD_LAB_URL:-}" ]; then
-    "${BIN}" login --url "${MEMD_LAB_URL}" <"${tty_in}"
-  else
-    "${BIN}" login <"${tty_in}"
+    login_args+=(--url "${MEMD_LAB_URL}")
   fi
+  if [ "${MEMD_LAB_DEVICE:-0}" = "1" ]; then
+    login_args+=(--device)
+  fi
+  "${BIN}" login ${login_args[@]+"${login_args[@]}"} <"${tty_in}"
 fi
 
 # --- run setup ---------------------------------------------------------------
