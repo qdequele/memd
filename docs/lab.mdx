@@ -17,20 +17,32 @@ curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.
 
 The installer downloads memd, runs `memd login` and then `memd setup`.
 `MEMD_LAB_URL=<url>` (which implies `MEMD_LAB=1`) points the login at another
-Lab URL. From a source checkout: `MEMD_LAB=1 ./install.sh`.
+Lab URL, and `MEMD_LAB_DEVICE=1` (which implies it too) signs in with a code
+(`memd login --device`, below). From a source checkout: `MEMD_LAB=1 ./install.sh`.
 
 On a machine where memd already runs, switch with:
 
 ```sh
-memd login   # browser sign-in (OAuth)
+memd login            # sign-in (OAuth): in the browser, or with a code over SSH
+memd login --device   # with a code, from a machine with no browser
 ```
 
-`memd login` opens the Lab's consent page (the URL is printed too, for machines
-without a browser), receives the authorization on a loopback port, stores the
-tokens, turns `[lab] enabled` on, prints whether your team's Memory is on and
-whether it accepts personal and team memories, and restarts the daemon if it is
-running. Access tokens refresh automatically; when the refresh fails memd says
-to run `memd login` again.
+By default `memd login` opens the Lab's consent page in the browser and
+receives the authorization on a loopback port, so the browser must run on the
+same machine. On a machine with no browser it signs in with a code instead
+(OAuth device authorization): it prints a link and a short code, you open the
+link on any device (your laptop, your phone), sign in, pick the team and enter
+the code, and memd, which polls the Lab meanwhile, gets its tokens. memd picks
+the code on its own in an SSH session (`SSH_CONNECTION` or `SSH_TTY` set) and
+on Linux with no display (neither `DISPLAY` nor `WAYLAND_DISPLAY` set), and
+says so. `--device` forces it, `--browser` forces the browser. The code expires
+after 10 minutes; Ctrl-C stops the wait and saves nothing. A Lab too old to
+offer the code gets the browser sign-in, with a note.
+
+Either way memd then stores the tokens, turns `[lab] enabled` on, prints
+whether your team's Memory is on and whether it accepts personal and team
+memories, and restarts the daemon if it is running. Access tokens refresh
+automatically; when the refresh fails memd says to run `memd login` again.
 
 The sign-in is OAuth only. memd acts as the person who signed in, which is
 what keeps personal memories personal: there is no API-key login.

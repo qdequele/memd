@@ -165,11 +165,14 @@ repository, everyone's agent recalls.
 curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
 ```
 
-The installer runs `memd login` (a browser sign-in; `MEMD_LAB_URL=<url>` points
-it at another Lab) before `memd setup`. On a machine that is already set up,
-`memd login` switches it over. The sign-in is OAuth only: memd acts as you, so
-your personal memories stay yours. The browser must run on the same machine
-(the sign-in comes back on a loopback port).
+The installer runs `memd login` (`MEMD_LAB_URL=<url>` points it at another
+Lab) before `memd setup`. On a machine that is already set up, `memd login`
+switches it over. The sign-in is OAuth only: memd acts as you, so your personal
+memories stay yours. It opens a browser on this machine; on a machine with no
+browser (an SSH session, a Linux box with no display) it shows a link and a
+code to enter on any device instead. `memd login --device` (or
+`MEMD_LAB_DEVICE=1` for the installer) forces the code sign-in,
+`memd login --browser` the browser one.
 
 What changes:
 
@@ -209,7 +212,9 @@ memd add "<text>" [--type --tags --scope --title]
 memd add --file <path> --note "<desc>"        Annotate an important file
 memd search "<query>" [--type --since --semantic-ratio --limit]
 memd forget <id>
-memd login [--url <lab url>]                  Sign in to Meilisearch Lab (OAuth), switch to Lab mode
+memd login [--url <lab url>] [--device|--browser]
+                                              Sign in to Meilisearch Lab (OAuth), switch to Lab mode
+                                              (--device: with a code, for a machine with no browser)
 memd logout                                   Back to local mode
 
 memd crawl run [--reset]|status|config        Passive ingestion (--reset rebuilds from scratch)

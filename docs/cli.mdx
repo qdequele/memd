@@ -44,7 +44,7 @@ memories are shared with your team, personal ones are yours alone.
 
 | Command | Description |
 |---------|-------------|
-| `memd login [--url <lab url>]` | Sign in to [Meilisearch Lab](/lab) in the browser (OAuth, PKCE, loopback redirect), switch to Lab mode, print the team's Memory settings, and restart the daemon if it runs. The authorize URL is printed too, for machines without a browser. |
+| `memd login [--url <lab url>] [--device \| --browser]` | Sign in to [Meilisearch Lab](/lab) (OAuth), switch to Lab mode, print the team's Memory settings, and restart the daemon if it runs. By default in the browser on this machine (PKCE, loopback redirect); on a machine with no browser (`SSH_CONNECTION` or `SSH_TTY` set, or Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY`) with a code instead: memd prints a link and a code to enter on any device and waits for the approval (OAuth device authorization). `--device` forces the code, `--browser` the browser. |
 | `memd logout` | Remove the Lab credentials, go back to local mode, and restart the daemon. |
 
 In Lab mode, `add`, `search`, `forget`, `context`, `capture`, `status` and
