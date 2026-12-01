@@ -223,10 +223,6 @@ enum Command {
         /// Lab API base URL (default: the `[lab] url` config value).
         #[arg(long)]
         url: Option<String>,
-        /// Use a Lab API key (`sk_live_...`, team memories only) instead of
-        /// the browser sign-in, e.g. on a headless machine.
-        #[arg(long, value_name = "KEY")]
-        api_key: Option<String>,
     },
     /// Sign out of Meilisearch Lab and go back to local mode.
     Logout,
@@ -505,7 +501,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
         Command::Setup { no_hooks, agents } => cli::setup(no_hooks, agents).await,
         Command::Doctor { fix } => cli::doctor(fix).await,
         Command::Update { check } => cli::update(check).await,
-        Command::Login { url, api_key } => lab::cli::login(url, api_key).await,
+        Command::Login { url } => lab::cli::login(url).await,
         Command::Logout => lab::cli::logout().await,
     }
 }

@@ -328,7 +328,7 @@ async fn list_memories(client: &LabClient, args: &Value) -> anyhow::Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab::client::tests::{api_key_client, spawn_mock};
+    use crate::lab::client::tests::{spawn_mock, token_client};
 
     fn names() -> Vec<String> {
         tool_defs()
@@ -401,8 +401,8 @@ mod tests {
 
     #[tokio::test]
     async fn save_memory_posts_the_expected_body() {
-        let (base, mock) = spawn_mock("sk_live_t").await;
-        let client = api_key_client(&base, "sk_live_t");
+        let (base, mock) = spawn_mock("sxat_t").await;
+        let client = token_client(&base, "sxat_t");
         let msg = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": "save_memory", "arguments": {
@@ -428,8 +428,8 @@ mod tests {
 
     #[tokio::test]
     async fn entity_tools_are_refused_and_rows_show_visibility_and_mine() {
-        let (base, _) = spawn_mock("sk_live_t").await;
-        let client = api_key_client(&base, "sk_live_t");
+        let (base, _) = spawn_mock("sxat_t").await;
+        let client = token_client(&base, "sxat_t");
         let call = |name: &str, args: Value| json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}});
         let r = handle_message(&client, call("explore", json!({"name": "x"})))
             .await

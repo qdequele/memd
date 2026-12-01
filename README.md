@@ -167,8 +167,9 @@ curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.
 
 The installer runs `memd login` (a browser sign-in; `MEMD_LAB_URL=<url>` points
 it at another Lab) before `memd setup`. On a machine that is already set up,
-`memd login` switches it over; on a headless machine use
-`memd login --api-key sk_live_...` (an API key reaches team memories only).
+`memd login` switches it over. The sign-in is OAuth only: memd acts as you, so
+your personal memories stay yours. The browser must run on the same machine
+(the sign-in comes back on a loopback port).
 
 What changes:
 
@@ -208,7 +209,7 @@ memd add "<text>" [--type --tags --scope --title]
 memd add --file <path> --note "<desc>"        Annotate an important file
 memd search "<query>" [--type --since --semantic-ratio --limit]
 memd forget <id>
-memd login [--url <lab url>] [--api-key <key>] Switch to Meilisearch Lab mode
+memd login [--url <lab url>]                  Sign in to Meilisearch Lab (OAuth), switch to Lab mode
 memd logout                                   Back to local mode
 
 memd crawl run [--reset]|status|config        Passive ingestion (--reset rebuilds from scratch)

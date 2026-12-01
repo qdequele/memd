@@ -318,7 +318,6 @@ pub fn apply_tokens(creds: &mut Credentials, tokens: TokenResponse, now: i64) {
         creds.refresh_token = Some(r);
     }
     creds.expires_at = tokens.expires_in.map(|s| now + s);
-    creds.api_key = None;
 }
 
 /// Open `url` in the default browser (best effort). Does not wait for the

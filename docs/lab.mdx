@@ -22,8 +22,7 @@ Lab URL. From a source checkout: `MEMD_LAB=1 ./install.sh`.
 On a machine where memd already runs, switch with:
 
 ```sh
-memd login                         # browser sign-in
-memd login --api-key sk_live_...   # headless machine: a Lab API key
+memd login   # browser sign-in (OAuth)
 ```
 
 `memd login` opens the Lab's consent page (the URL is printed too, for machines
@@ -33,8 +32,8 @@ whether it accepts personal and team memories, and restarts the daemon if it is
 running. Access tokens refresh automatically; when the refresh fails memd says
 to run `memd login` again.
 
-An API key belongs to the team, not to a person: it reaches **team** memories
-only.
+The sign-in is OAuth only. memd acts as the person who signed in, which is
+what keeps personal memories personal: there is no API-key login.
 
 ## What changes
 

@@ -1,7 +1,7 @@
 //! Lab credentials: `lab-credentials.json` next to the config, mode 0600.
 //!
-//! Holds either an OAuth token pair (from `memd login`) or a Lab API key
-//! (`memd login --api-key`). The secrets never reach the config file, the logs
+//! Holds the OAuth token pair `memd login` obtains: memd signs in as a
+//! person, never with a team API key. The secrets never reach the config file, the logs
 //! or any `Debug` output.
 
 use anyhow::{Context, Result};
@@ -15,6 +15,7 @@ use std::path::Path;
 pub struct Secret(String);
 
 impl Secret {
+    #[cfg(test)]
     pub fn new(s: impl Into<String>) -> Self {
         Self(s.into())
     }
@@ -49,9 +50,6 @@ pub struct Credentials {
     /// Access token expiry, unix seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
-    /// A Lab API key (`sk_live_...`), instead of OAuth tokens.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<Secret>,
 }
 
 impl fmt::Debug for Credentials {
@@ -64,7 +62,6 @@ impl fmt::Debug for Credentials {
             .field("access_token", &redact(&self.access_token))
             .field("refresh_token", &redact(&self.refresh_token))
             .field("expires_at", &self.expires_at)
-            .field("api_key", &redact(&self.api_key))
             .finish()
     }
 }
@@ -72,16 +69,13 @@ impl fmt::Debug for Credentials {
 /// How the credentials authenticate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthKind {
-    ApiKey,
     OAuth,
     None,
 }
 
 impl Credentials {
     pub fn kind(&self) -> AuthKind {
-        if self.api_key.is_some() {
-            AuthKind::ApiKey
-        } else if self.access_token.is_some() || self.refresh_token.is_some() {
+        if self.access_token.is_some() || self.refresh_token.is_some() {
             AuthKind::OAuth
         } else {
             AuthKind::None
@@ -166,7 +160,6 @@ mod tests {
             access_token: Some(Secret::new("sxat_ACCESS")),
             refresh_token: Some(Secret::new("sxrt_REFRESH")),
             expires_at: Some(1_000),
-            api_key: None,
         }
     }
 
@@ -184,15 +177,15 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         // Overwriting keeps 0600 and replaces the content.
-        let key = Credentials {
+        let other = Credentials {
             lab_url: "https://lab.example".into(),
-            api_key: Some(Secret::new("sk_live_KEY")),
+            access_token: Some(Secret::new("sxat_OTHER")),
             ..Default::default()
         };
-        key.save_to(&path).unwrap();
+        other.save_to(&path).unwrap();
         let loaded = Credentials::load_from(&path).unwrap().unwrap();
-        assert_eq!(loaded.kind(), AuthKind::ApiKey);
-        assert!(loaded.access_token.is_none());
+        assert_eq!(loaded.kind(), AuthKind::OAuth);
+        assert!(loaded.refresh_token.is_none());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -206,10 +199,9 @@ mod tests {
 
     #[test]
     fn debug_redacts_every_secret() {
-        let mut creds = oauth();
-        creds.api_key = Some(Secret::new("sk_live_KEY"));
+        let creds = oauth();
         let dbg = format!("{creds:?}");
-        for secret in ["sxat_ACCESS", "sxrt_REFRESH", "sk_live_KEY", "sxc_client"] {
+        for secret in ["sxat_ACCESS", "sxrt_REFRESH", "sxc_client"] {
             assert!(!dbg.contains(secret), "{dbg}");
         }
         assert!(dbg.contains("<redacted>"));

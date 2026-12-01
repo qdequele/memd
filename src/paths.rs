@@ -23,7 +23,7 @@ pub fn config_file() -> Result<PathBuf> {
     Ok(home.join(".config").join("memd").join("config.toml"))
 }
 
-/// `~/.config/memd/lab-credentials.json`: Lab tokens or API key (mode 0600).
+/// `~/.config/memd/lab-credentials.json`: Lab OAuth tokens (mode 0600).
 pub fn lab_credentials_file() -> Result<PathBuf> {
     Ok(config_file()?.with_file_name("lab-credentials.json"))
 }

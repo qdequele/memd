@@ -1,6 +1,6 @@
 //! `LabClient`: typed access to the Meilisearch Lab Memory API.
 //!
-//! Authenticates with a Lab API key or an OAuth access token. An expired
+//! Authenticates with the OAuth access token of `memd login`. An expired
 //! access token is refreshed before the call; a 401 triggers one refresh and
 //! one retry. Refreshes are serialized (in-process mutex + a lock file shared
 //! with other memd processes) and re-read the credentials file first: the Lab
@@ -337,9 +337,6 @@ impl LabClient {
         let Some(creds) = st.creds.as_ref() else {
             anyhow::bail!("not signed in to Meilisearch Lab — run `memd login`");
         };
-        if let Some(key) = &creds.api_key {
-            return Ok(key.expose().to_string());
-        }
         let now = crate::memory::model::now_secs();
         if let Some(t) = creds.fresh_access_token(now, EXPIRY_MARGIN) {
             return Ok(t.to_string());
@@ -365,9 +362,6 @@ impl LabClient {
         let creds = st.creds.as_mut().ok_or_else(|| {
             anyhow::anyhow!("not signed in to Meilisearch Lab — run `memd login`")
         })?;
-        if let Some(key) = &creds.api_key {
-            return Ok(key.expose().to_string());
-        }
         if let Some(t) = creds.fresh_access_token(now, EXPIRY_MARGIN)
             && Some(t) != stale
         {
@@ -449,7 +443,7 @@ impl LabClient {
     ) -> Result<T> {
         let (status, text) = self.send(method, path, query, body).await?;
         if !status.is_success() {
-            return Err(api_error(status, &text, self.auth_hint().await).into());
+            return Err(api_error(status, &text).into());
         }
         let raw = if text.trim().is_empty() {
             "null"
@@ -457,10 +451,6 @@ impl LabClient {
             &text
         };
         serde_json::from_str(raw).with_context(|| format!("unexpected Lab response for {path}"))
-    }
-
-    async fn auth_hint(&self) -> AuthKind {
-        self.auth_kind().await
     }
 
     pub async fn settings(&self) -> Result<MemorySettings> {
@@ -546,7 +536,7 @@ struct ErrorBody {
 }
 
 /// Build a [`LabError`] from a failed response.
-fn api_error(status: StatusCode, body: &str, auth: AuthKind) -> LabError {
+fn api_error(status: StatusCode, body: &str) -> LabError {
     let parsed: Option<ErrorBody> = serde_json::from_str(body).ok();
     let (msg, code) = match parsed {
         Some(b) => {
@@ -569,12 +559,7 @@ fn api_error(status: StatusCode, body: &str, auth: AuthKind) -> LabError {
     });
     match status.as_u16() {
         401 => {
-            message = match auth {
-                AuthKind::ApiKey => format!(
-                    "the API key was rejected ({message}) — run `memd login --api-key <key>` with a valid key"
-                ),
-                _ => format!("the login was rejected ({message}) — {RELOGIN_HINT}"),
-            }
+            message = format!("the login was rejected ({message}) — {RELOGIN_HINT}");
         }
         502 => message = format!("the team's Meilisearch instance failed: {message}"),
         _ => {}
@@ -829,12 +814,13 @@ pub(crate) mod tests {
         (format!("http://{addr}"), m)
     }
 
-    pub fn api_key_client(base: &str, key: &str) -> LabClient {
+    /// A client signed in with access token `token` (no expiry, no refresh).
+    pub fn token_client(base: &str, token: &str) -> LabClient {
         LabClient::new(
             base,
             Some(Credentials {
                 lab_url: base.into(),
-                api_key: Some(Secret::new(key)),
+                access_token: Some(Secret::new(token)),
                 ..Default::default()
             }),
             None,
@@ -849,14 +835,13 @@ pub(crate) mod tests {
             access_token: Some(Secret::new("sxat_old")),
             refresh_token: Some(Secret::new("sxrt_old")),
             expires_at: Some(expires_at),
-            api_key: None,
         }
     }
 
     #[tokio::test]
     async fn covers_the_memory_endpoints() {
-        let (base, mock) = spawn_mock("sk_live_test").await;
-        let c = api_key_client(&base, "sk_live_test");
+        let (base, mock) = spawn_mock("sxat_test").await;
+        let c = token_client(&base, "sxat_test");
 
         let s = c.settings().await.unwrap();
         assert!(s.enabled);
@@ -944,8 +929,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn errors_carry_the_api_message_and_code() {
-        let (base, _) = spawn_mock("sk_live_test").await;
-        let c = api_key_client(&base, "sk_live_test");
+        let (base, _) = spawn_mock("sxat_test").await;
+        let c = token_client(&base, "sxat_test");
         let e = c.save(&NewMemory::default()).await.unwrap_err();
         assert_eq!(lab_status(&e), Some(400));
         assert_eq!(
@@ -953,9 +938,9 @@ pub(crate) mod tests {
             "Meilisearch Lab: content is required (validation_error)"
         );
 
-        let bad = api_key_client(&base, "sk_live_wrong");
+        let bad = token_client(&base, "sxat_wrong");
         let e = bad.settings().await.unwrap_err().to_string();
-        assert!(e.contains("API key was rejected"), "{e}");
+        assert!(e.contains("run `memd login` again"), "{e}");
 
         let none = LabClient::new(&base, None, None);
         let e = none.settings().await.unwrap_err().to_string();

@@ -2,7 +2,7 @@
 //! hooks (`context`, `capture`), status and doctor, against the Lab API.
 
 use super::client::{LabClient, ListQuery, MemoryRow, MemorySettings, NewMemory, SearchRequest};
-use super::credentials::{AuthKind, Credentials, Secret};
+use super::credentials::{AuthKind, Credentials};
 use super::scope::portable_scope;
 use super::{crawl, oauth};
 use crate::cli::{daemon_healthy, format_ts, parse_since, truncate};
@@ -14,8 +14,9 @@ use std::path::PathBuf;
 
 // --- login / logout ------------------------------------------------------------
 
-/// `memd login [--url] [--api-key]`.
-pub async fn login(url: Option<String>, api_key: Option<String>) -> Result<()> {
+/// `memd login [--url]`: the browser sign-in (OAuth). memd acts as the person
+/// who signed in, so personal memories work; there is no API-key login.
+pub async fn login(url: Option<String>) -> Result<()> {
     let mut cfg = Config::load_or_init()?;
     let url = url
         .unwrap_or_else(|| cfg.lab.url.clone())
@@ -25,29 +26,10 @@ pub async fn login(url: Option<String>, api_key: Option<String>) -> Result<()> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         bail!("--url must be an http(s) URL, got `{url}`");
     }
-    let creds = match api_key {
-        Some(key) => {
-            let key = key.trim().to_string();
-            if key.is_empty() {
-                bail!("--api-key is empty");
-            }
-            if !key.starts_with("sk_") {
-                eprintln!("warning: Lab API keys start with `sk_live_`; trying it anyway.");
-            }
-            Credentials {
-                lab_url: url.clone(),
-                api_key: Some(Secret::new(key)),
-                ..Default::default()
-            }
-        }
-        None => oauth::login(&url).await?,
-    };
+    let creds = oauth::login(&url).await?;
 
     let client = LabClient::new(&url, Some(creds.clone()), None);
     let settings = client.settings().await;
-    if let (AuthKind::ApiKey, Err(e)) = (creds.kind(), &settings) {
-        bail!("the API key does not work: {e:#}");
-    }
 
     let path = paths::lab_credentials_file()?;
     creds.save_to(&path)?;
@@ -55,13 +37,7 @@ pub async fn login(url: Option<String>, api_key: Option<String>) -> Result<()> {
     cfg.lab.enabled = true;
     cfg.lab.url = url.clone();
     cfg.save()?;
-    println!(
-        "✓ signed in to Meilisearch Lab ({url}) with {}",
-        match creds.kind() {
-            AuthKind::ApiKey => "an API key (team memories only)",
-            _ => "OAuth",
-        }
-    );
+    println!("✓ signed in to Meilisearch Lab ({url})");
     println!("✓ Lab mode on: memories are now stored in your team's Meilisearch instance");
     match settings {
         Ok(s) => print_settings(&s),
@@ -540,7 +516,6 @@ fn login_label(creds: Option<&Credentials>) -> String {
     match creds {
         None => "none — run `memd login`".to_string(),
         Some(c) => match c.kind() {
-            AuthKind::ApiKey => "Lab API key (team memories only)".to_string(),
             AuthKind::OAuth => match c.expires_at {
                 Some(exp) => format!(
                     "OAuth (access token until {}, refreshed automatically)",

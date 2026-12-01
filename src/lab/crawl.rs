@@ -368,7 +368,7 @@ pub async fn watch(cfg: Config, client: LabClient) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab::client::tests::{api_key_client, spawn_mock};
+    use crate::lab::client::tests::{spawn_mock, token_client};
 
     fn mem(n: usize, bytes: usize) -> NewMemory {
         NewMemory {
@@ -425,8 +425,8 @@ mod tests {
 
     #[tokio::test]
     async fn scan_pushes_changes_only_and_deletes_vanished_files() {
-        let (base, mock) = spawn_mock("sk_live_t").await;
-        let client = api_key_client(&base, "sk_live_t");
+        let (base, mock) = spawn_mock("sxat_t").await;
+        let client = token_client(&base, "sxat_t");
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
