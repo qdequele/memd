@@ -483,7 +483,10 @@ fn render_context(scope: &str, rows: &[MemoryRow]) -> String {
     out
 }
 
-/// The memory `memd capture` saves for a captured turn.
+/// The memory `memd capture` saves for a captured turn. Always personal: a
+/// turn is captured by a heuristic, without the user choosing to share it, so
+/// it never reaches the team on its own (the user or the agent can make it a
+/// team memory afterwards).
 pub fn capture_memory(
     user: &str,
     assistant: Option<&str>,
@@ -500,7 +503,7 @@ pub fn capture_memory(
         title: Some(truncate(user, 70)),
         r#type: None,
         tags: Some(vec!["auto-capture".to_string(), client_name.to_string()]),
-        visibility: scope.visibility(None),
+        visibility: Some("personal".to_string()),
         scope: Some(scope.scope),
         key: None,
         source: Some("hook".to_string()),
@@ -738,11 +741,11 @@ mod tests {
         assert_eq!(m.source.as_deref(), Some("hook"));
         assert_eq!(m.source_client.as_deref(), Some("claude-code"));
         assert!(m.content.contains("Outcome: noted"));
-        // No git remote: personal.
+        // A captured turn is never shared on its own.
         assert_eq!(m.visibility.as_deref(), Some("personal"));
         let g = capture_memory("remember x", None, None, "codex");
         assert_eq!(g.scope.as_deref(), Some("global"));
-        assert_eq!(g.visibility, None);
+        assert_eq!(g.visibility.as_deref(), Some("personal"));
     }
 
     #[test]
