@@ -155,6 +155,46 @@ weakest → strongest (all set up by `memd setup`):
 
 ---
 
+## ☁️ Meilisearch Lab mode
+
+memd can also keep your memory in your team's **Meilisearch Lab** Memory
+instead of a local engine, so what one teammate's agent learns about a
+repository, everyone's agent recalls.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
+```
+
+The installer runs `memd login` (a browser sign-in; `MEMD_LAB_URL=<url>` points
+it at another Lab) before `memd setup`. On a machine that is already set up,
+`memd login` switches it over; on a headless machine use
+`memd login --api-key sk_live_...` (an API key reaches team memories only).
+
+What changes:
+
+- **No local Meilisearch.** The daemon keeps the MCP endpoint, hooks and
+  self-update, but stores and searches memories through the Lab API.
+- **Personal vs team.** Memories are **shared with the team** unless saved as
+  personal (`visibility: "personal"` in MCP, `memd add --visibility personal`).
+  Preferences and `global` memories are personal by default.
+- **Portable scopes.** A project path becomes its git `origin` remote
+  (`github.com/org/repo`), so teammates share one scope. A project with no
+  remote keeps its local path and its memories are always personal.
+- **The crawler is opt-in.** It is off in Lab mode; with `[lab] crawl = true`
+  it pushes the files it indexes as **personal** memories.
+- **Local-only features** (entities, relations, history, engine commands) are
+  not available yet in Lab mode.
+
+**Privacy:** in Lab mode memories leave your machine and are stored in your
+team's Meilisearch instance. Personal memories are private in the Lab's API,
+but anyone holding that instance's API key can read the whole index. Never save
+secrets.
+
+Back to local mode at any time with `memd logout`. Details:
+[docs/lab.mdx](docs/lab.mdx).
+
+---
+
 ## 🛠️ CLI reference
 
 ```
@@ -168,6 +208,8 @@ memd add "<text>" [--type --tags --scope --title]
 memd add --file <path> --note "<desc>"        Annotate an important file
 memd search "<query>" [--type --since --semantic-ratio --limit]
 memd forget <id>
+memd login [--url <lab url>] [--api-key <key>] Switch to Meilisearch Lab mode
+memd logout                                   Back to local mode
 
 memd crawl run [--reset]|status|config        Passive ingestion (--reset rebuilds from scratch)
 memd entity <name> [--depth 2]               Explore an entity
@@ -210,6 +252,11 @@ exclude_dirs = ["node_modules", "target", ".git", ".claude/worktrees", "…"]  #
 max_file_bytes = 1000000
 deny_globs = ["**/.env", "**/*.pem", "**/*.key", "…"]   # secrets hygiene
 reconcile_secs = 3600
+
+[lab]
+enabled = false          # set by `memd login` / `memd logout`
+url = "https://api.lab.meilisearch.com"
+crawl = false            # Lab mode: push crawled files as personal memories
 ```
 
 ---
@@ -231,7 +278,8 @@ Types: `fact`, `preference`, `decision`, `task`, `project_overview`,
 
 Local-first by design. Meilisearch is bound to `127.0.0.1` with a local-only key, and
 embeddings are computed on-device. Nothing leaves your machine unless you explicitly
-switch to a remote embedder. The crawler skips excluded dirs and denylisted files
+switch to a remote embedder or turn on [Meilisearch Lab mode](#️-meilisearch-lab-mode),
+where memories are stored in your team's Meilisearch instance. The crawler skips excluded dirs and denylisted files
 (`.env`, keys) so secrets are never indexed.
 
 ---

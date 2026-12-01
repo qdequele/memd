@@ -37,6 +37,22 @@ Memory types: `fact`, `preference`, `decision`, `task`, `project_overview`,
 `agent_instruction`, `file_annotation`, `code_note`, `reference`. When omitted,
 the type is inferred heuristically.
 
+`memd add --visibility personal|team` applies in [Lab mode](/lab) only: team
+memories are shared with your team, personal ones are yours alone.
+
+## Meilisearch Lab
+
+| Command | Description |
+|---------|-------------|
+| `memd login [--url <lab url>]` | Sign in to [Meilisearch Lab](/lab) in the browser (OAuth, PKCE, loopback redirect), switch to Lab mode, print the team's Memory settings, and restart the daemon if it runs. The authorize URL is printed too, for machines without a browser. |
+| `memd login --api-key <sk_live_...>` | Same with a Lab API key, for headless machines. An API key has no user: it reaches team memories only. |
+| `memd logout` | Remove the Lab credentials, go back to local mode, and restart the daemon. |
+
+In Lab mode, `add`, `search`, `forget`, `context`, `capture`, `status` and
+`doctor` work against the Lab; `entity`, `relate`, `unrelate` and `history`
+exit with "not available in Lab mode"; `crawl run` pushes files only with
+`[lab] crawl = true`; `memd update` updates memd itself (there is no engine).
+
 ## History
 
 An audit timeline of memory changes — what was created, updated, deleted, or

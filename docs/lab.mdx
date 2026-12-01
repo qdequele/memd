@@ -1,0 +1,108 @@
+---
+title: Meilisearch Lab mode
+description: "Keep memd's memory in your team's Meilisearch Lab Memory."
+---
+
+By default memd runs its own Meilisearch on your machine. In **Lab mode** the
+local daemon becomes a client of the [Meilisearch Lab](https://lab.meilisearch.com)
+Memory service instead: the same memory store, held in your team's Meilisearch
+instance, behind the Lab's API. What one teammate's agent saves about a
+repository, every teammate's agent recalls.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
+```
+
+The installer downloads memd, runs `memd login` and then `memd setup`.
+`MEMD_LAB_URL=<url>` (which implies `MEMD_LAB=1`) points the login at another
+Lab URL. From a source checkout: `MEMD_LAB=1 ./install.sh`.
+
+On a machine where memd already runs, switch with:
+
+```sh
+memd login                         # browser sign-in
+memd login --api-key sk_live_...   # headless machine: a Lab API key
+```
+
+`memd login` opens the Lab's consent page (the URL is printed too, for machines
+without a browser), receives the authorization on a loopback port, stores the
+tokens, turns `[lab] enabled` on, prints whether your team's Memory is on and
+whether it accepts personal and team memories, and restarts the daemon if it is
+running. Access tokens refresh automatically; when the refresh fails memd says
+to run `memd login` again.
+
+An API key belongs to the team, not to a person: it reaches **team** memories
+only.
+
+## What changes
+
+| | Local mode | Lab mode |
+|---|---|---|
+| Storage | Meilisearch on `127.0.0.1` | Your team's Meilisearch instance, through the Lab API |
+| Who reads it | You | Your team (team memories), you (personal memories) |
+| Scope | Absolute project path | The repository's git remote, e.g. `github.com/org/repo` |
+| Crawler | On | Off, unless `[lab] crawl = true` |
+| Entities, relations, history | Yes | Not yet |
+| Engine download, migrations, watchdog | Yes | None |
+
+The MCP endpoint, the session-start (`memd context`) and end-of-turn
+(`memd capture`) hooks, the agent directives and memd's self-update are the
+same in both modes. `memd status` shows the mode, the Lab URL, whether the
+login is valid, the Memory settings and counts; `memd doctor` checks the
+login and that the Lab is reachable.
+
+## Personal and team memories
+
+Every memory is **personal** (only you can read it through the Lab) or
+**team** (every member of the team can).
+
+- Agents pass `visibility: "personal"` or `"team"` to `save_memory`;
+  `memd add --visibility personal|team` does the same from the CLI.
+- Without a visibility, the Lab saves preferences, `global` memories and
+  crawled files as personal, and everything else as team.
+- A project with no git remote has no portable scope: its memories keep the
+  local path as scope and are always personal.
+- Turns captured by the end-of-turn hook follow the same rules.
+
+## Scopes
+
+A local path means nothing to a teammate, so before every call memd maps a
+project path to a portable scope: it finds the enclosing git repository
+(linked worktrees resolve to their main repository), reads its `origin`
+remote and normalizes it to `host/org/repo` in lower case, without `.git` or
+credentials. `git@github.com:Org/Repo.git`, `ssh://git@github.com/org/repo`
+and `https://github.com/org/repo.git` all become `github.com/org/repo`.
+
+Recall in `github.com/org/repo` also returns memories scoped `github.com/org`,
+`github.com` and `global`.
+
+## The crawler
+
+The crawler is **off** in Lab mode. With `[lab] crawl = true` it walks the same
+roots with the same deny globs and size limit as in local mode, and pushes each
+file as a **personal** memory keyed by its absolute path (a changed file
+replaces its memory, a deleted file deletes it). A local state file
+(`lab-crawl-state.json`) keeps unchanged files from being sent again.
+
+## Privacy
+
+In Lab mode **memories leave your machine** and are stored in your team's
+Meilisearch instance. Personal memories are private in the Lab's API, but
+anyone holding that Meilisearch instance's API key can read the whole index,
+personal memories included. Never save secrets, credentials or customer data
+in memory.
+
+The Lab credentials are stored in `~/.config/memd/lab-credentials.json` with
+mode `0600`; they never appear in the config file or the logs.
+
+## Back to local mode
+
+```sh
+memd logout
+```
+
+removes the credentials (revoking the OAuth tokens), sets `[lab] enabled =
+false` and restarts the daemon, which starts its local Meilisearch again. The
+memories saved to the Lab stay in the Lab.

@@ -144,6 +144,27 @@ highlighting, and grouped counts happen server-side.
 | `stats` | `group_by?` | Document count + server-side facet counts (default: type/scope/source). |
 | `history` | `action?`, `type?`, `scope?`, `since?`, `limit?` | Audit timeline of memory changes (create/update/delete/crawl), newest first. Metadata only. |
 
+## Lab mode
+
+In [Meilisearch Lab mode](/lab) the same endpoint serves `save_memory`,
+`get_memory`, `read_memory`, `update_memory`, `forget_memory`, `list_memories`
+and `stats`, with the same names and arguments, backed by the Lab Memory API:
+
+- `save_memory`, `update_memory`, `get_memory` and `list_memories` take an
+  optional `visibility`: `"personal"` (only you) or `"team"`. Without it, the
+  Lab saves preferences and `global` memories as personal and the rest as team.
+- Every row shows its `visibility` and `mine` (whether you saved it).
+- `scope` is still the project root path: memd maps it to the repository's git
+  remote (`github.com/org/repo`). A project with no remote keeps its path and
+  is always saved as personal.
+- `get_memory` and `list_memories` also accept `mine` and `source`;
+  `get_memory` accepts `tags`.
+- `save_entity`, `explore`, `forget_relation` and `history` are not listed:
+  the Lab does not have them yet. Local-only arguments (`entities`,
+  `relations`, `entity`, `facets`, …) are accepted and ignored.
+- The `initialize` instructions tell agents that memories are shared with the
+  team unless personal, and never to save secrets.
+
 ## Protocol
 
 memd implements JSON-RPC 2.0 with the standard MCP methods: `initialize`,
