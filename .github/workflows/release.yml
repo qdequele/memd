@@ -34,9 +34,9 @@ jobs:
           # Both macOS slices build on Apple Silicon — the macOS toolchain
           # cross-compiles to x86_64 natively, avoiding the deprecated/queue-
           # constrained Intel `macos-13` runners.
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-14
+          - os: macos-15
             target: x86_64-apple-darwin
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
