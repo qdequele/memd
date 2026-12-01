@@ -11,6 +11,7 @@ mod crawler;
 mod daemon;
 mod history;
 mod knowledge;
+mod lab;
 mod launchd;
 mod logging;
 mod mcp;
@@ -73,6 +74,9 @@ enum Command {
         /// Short title.
         #[arg(long)]
         title: Option<String>,
+        /// Lab mode only: `personal` (only you) or `team` (the whole team).
+        #[arg(long, value_name = "personal|team")]
+        visibility: Option<String>,
     },
     /// Search memories.
     Search {
@@ -213,6 +217,22 @@ enum Command {
         #[arg(long)]
         fix: bool,
     },
+    /// Sign in to Meilisearch Lab and switch to Lab mode (memories in your
+    /// team's Meilisearch instance).
+    Login {
+        /// Lab API base URL (default: the `[lab] url` config value).
+        #[arg(long)]
+        url: Option<String>,
+        /// Sign in with a code typed on any device (RFC 8628), for a machine
+        /// with no browser (SSH). The default when memd sees no way to open one.
+        #[arg(long, conflicts_with = "browser")]
+        device: bool,
+        /// Sign in in a browser on this machine, even when memd sees none.
+        #[arg(long)]
+        browser: bool,
+    },
+    /// Sign out of Meilisearch Lab and go back to local mode.
+    Logout,
     /// Check GitHub for updates to memd and the managed engine; apply them.
     Update {
         /// Only report what would be updated.
@@ -294,10 +314,83 @@ enum SkillsAction {
     Uninstall,
 }
 
+/// The config, when Lab mode is on.
+fn lab_mode() -> Option<config::Config> {
+    config::Config::load_or_init()
+        .ok()
+        .filter(|c| c.lab.enabled)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    match cli.command {
+    let lab = lab_mode();
+    if let Some(cfg) = &lab {
+        match cli.command {
+            Command::Status => return lab::cli::status(cfg).await,
+            Command::Add {
+                text,
+                file,
+                note,
+                r#type,
+                tags,
+                scope,
+                title,
+                visibility,
+            } => {
+                return lab::cli::add(
+                    cfg, text, file, note, r#type, tags, scope, title, visibility,
+                )
+                .await;
+            }
+            Command::Search {
+                query,
+                r#type,
+                since,
+                semantic_ratio,
+                limit,
+                entity,
+                status,
+                kind_of,
+            } => {
+                return lab::cli::search(
+                    cfg,
+                    query,
+                    r#type,
+                    since,
+                    semantic_ratio,
+                    limit,
+                    entity,
+                    status,
+                    kind_of,
+                )
+                .await;
+            }
+            Command::Forget { id } => return lab::cli::forget(cfg, id).await,
+            Command::Context {
+                scope,
+                agent,
+                format,
+                query,
+                limit,
+            } => return lab::cli::context(cfg, scope, agent, &format, query, limit).await,
+            Command::Capture { agent } => return lab::cli::capture(cfg, agent).await,
+            Command::Doctor { .. } => return lab::cli::doctor(cfg).await,
+            Command::Crawl {
+                action: CrawlAction::Run { reset },
+            } => return lab::cli::crawl_run(cfg, reset).await,
+            Command::Entity(_) => lab::unavailable("entity"),
+            Command::Relate { .. } => lab::unavailable("relate"),
+            Command::Unrelate { .. } => lab::unavailable("unrelate"),
+            Command::History { .. } => lab::unavailable("history"),
+            other => return run(other).await,
+        }
+    }
+    run(cli.command).await
+}
+
+async fn run(command: Command) -> anyhow::Result<()> {
+    match command {
         Command::Up { foreground } => cli::up(foreground).await,
         Command::Down => cli::down().await,
         Command::Ensure => cli::ensure().await,
@@ -312,7 +405,13 @@ async fn main() -> anyhow::Result<()> {
             tags,
             scope,
             title,
-        } => cli::add(text, file, note, r#type, tags, scope, title).await,
+            visibility,
+        } => {
+            if visibility.is_some() {
+                anyhow::bail!("--visibility applies to Lab mode only (run `memd login`)");
+            }
+            cli::add(text, file, note, r#type, tags, scope, title).await
+        }
         Command::Search {
             query,
             r#type,
@@ -409,5 +508,53 @@ async fn main() -> anyhow::Result<()> {
         Command::Setup { no_hooks, agents } => cli::setup(no_hooks, agents).await,
         Command::Doctor { fix } => cli::doctor(fix).await,
         Command::Update { check } => cli::update(check).await,
+        Command::Login {
+            url,
+            device,
+            browser,
+        } => {
+            let flow = match (device, browser) {
+                (true, _) => Some(lab::oauth::Flow::Device),
+                (_, true) => Some(lab::oauth::Flow::Browser),
+                _ => None,
+            };
+            lab::cli::login(url, flow).await
+        }
+        Command::Logout => lab::cli::logout().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_takes_device_or_browser_but_not_both() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|c| c.command);
+        assert!(matches!(
+            parse(&["memd", "login", "--device", "--url", "https://lab.example"]),
+            Ok(Command::Login {
+                device: true,
+                browser: false,
+                url: Some(_)
+            })
+        ));
+        assert!(matches!(
+            parse(&["memd", "login", "--browser"]),
+            Ok(Command::Login {
+                device: false,
+                browser: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["memd", "login"]),
+            Ok(Command::Login {
+                device: false,
+                browser: false,
+                url: None
+            })
+        ));
+        assert!(parse(&["memd", "login", "--device", "--browser"]).is_err());
     }
 }

@@ -14,6 +14,9 @@ pub async fn serve() -> Result<()> {
     let mut cfg = Config::load_or_init()?;
 
     write_pid()?;
+    if cfg.lab.enabled {
+        return serve_lab(cfg, _guard).await;
+    }
     tracing::info!("memd daemon starting (pid {})", std::process::id());
 
     // 0. Apply a prepared engine migration before the engine starts. Failure
@@ -106,7 +109,7 @@ pub async fn serve() -> Result<()> {
     });
 
     // 7. Wait for a shutdown signal, child exit, or a restart request.
-    let restart = shutdown_signal(&mut child, &mut restart_rx).await;
+    let restart = shutdown_signal(Some(&mut child), &mut restart_rx).await;
 
     tracing::info!("shutting down");
     crawler_task.abort();
@@ -120,6 +123,66 @@ pub async fn serve() -> Result<()> {
         // Flush buffered log lines before exec replaces the process image —
         // the appender guard's Drop never runs past this point.
         drop(_guard);
+        restart_daemon();
+    }
+    Ok(())
+}
+
+/// The daemon in Lab mode: no Meilisearch, no engine update or watchdog. The
+/// MCP endpoint talks to the Lab Memory API; the crawler runs only with
+/// `[lab] crawl = true`; memd's own self-update still runs.
+async fn serve_lab(cfg: Config, guard: tracing_appender::non_blocking::WorkerGuard) -> Result<()> {
+    tracing::info!(
+        "memd daemon starting in Lab mode (pid {}), Lab {}",
+        std::process::id(),
+        cfg.lab.url
+    );
+    let client = crate::lab::LabClient::from_config(&cfg)?;
+    if client.auth_kind().await == crate::lab::credentials::AuthKind::None {
+        tracing::warn!("Lab mode is on but there is no login; run `memd login`");
+    }
+    let (restart_tx, mut restart_rx) = tokio::sync::mpsc::channel::<&'static str>(1);
+
+    let crawler_task = if cfg.lab.crawl {
+        let crawl_cfg = cfg.clone();
+        let crawl_client = client.clone();
+        Some(tokio::spawn(async move {
+            if let Err(e) = crate::lab::crawl::watch(crawl_cfg, crawl_client).await {
+                tracing::error!("lab crawler stopped: {e}");
+            }
+        }))
+    } else {
+        tracing::info!("crawler off in Lab mode (set [lab] crawl = true to push files)");
+        None
+    };
+
+    let addr = format!("{}:{}", cfg.mcp.host, cfg.mcp.port);
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .with_context(|| format!("binding MCP endpoint on {addr}"))?;
+    tracing::info!("MCP HTTP endpoint listening on http://{addr}/mcp (Lab mode)");
+    let app = mcp::lab_router(client);
+    let server = tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            tracing::error!("MCP server error: {e}");
+        }
+    });
+
+    let upd_cfg = cfg.clone();
+    let updater = tokio::spawn(async move {
+        update::run_loop(upd_cfg, restart_tx).await;
+    });
+
+    let restart = shutdown_signal(None, &mut restart_rx).await;
+    tracing::info!("shutting down");
+    if let Some(t) = crawler_task {
+        t.abort();
+    }
+    server.abort();
+    updater.abort();
+    let _ = std::fs::remove_file(paths::pid_file()?);
+    if restart {
+        drop(guard);
         restart_daemon();
     }
     Ok(())
@@ -149,9 +212,16 @@ fn restart_daemon() -> ! {
 /// request from the updater. Returns true when the daemon should restart
 /// itself after cleanup.
 async fn shutdown_signal(
-    child: &mut tokio::process::Child,
+    child: Option<&mut tokio::process::Child>,
     restart_rx: &mut tokio::sync::mpsc::Receiver<&'static str>,
 ) -> bool {
+    // Lab mode has no engine child: that branch never fires.
+    let child_exit = async move {
+        match child {
+            Some(c) => c.wait().await,
+            None => std::future::pending().await,
+        }
+    };
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
@@ -160,7 +230,7 @@ async fn shutdown_signal(
         tokio::select! {
             _ = term.recv() => { tracing::info!("received SIGTERM"); false }
             _ = int.recv() => { tracing::info!("received SIGINT"); false }
-            status = child.wait() => { tracing::error!("Meilisearch exited: {status:?}"); false }
+            status = child_exit => { tracing::error!("Meilisearch exited: {status:?}"); false }
             reason = restart_rx.recv() => {
                 tracing::info!("restart requested: {}", reason.unwrap_or("unknown"));
                 true
@@ -171,7 +241,7 @@ async fn shutdown_signal(
     {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => { tracing::info!("received ctrl-c"); false }
-            status = child.wait() => { tracing::error!("Meilisearch exited: {status:?}"); false }
+            status = child_exit => { tracing::error!("Meilisearch exited: {status:?}"); false }
             reason = restart_rx.recv() => {
                 tracing::info!("restart requested: {}", reason.unwrap_or("unknown"));
                 true

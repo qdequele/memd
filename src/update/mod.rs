@@ -163,7 +163,17 @@ async fn tick(
 ) -> Result<Option<&'static str>> {
     let _lock = UpdateLock::acquire()?;
     let memd_res = check::latest_release(check::MEMD_REPO).await;
-    let engine_res = check::latest_release(check::ENGINE_REPO).await;
+    // Lab mode runs no engine: only memd itself is updated.
+    let engine_res = if cfg.lab.enabled {
+        Err(anyhow::anyhow!("no engine in Lab mode"))
+    } else {
+        check::latest_release(check::ENGINE_REPO).await
+    };
+    if cfg.lab.enabled
+        && let Err(e) = &memd_res
+    {
+        anyhow::bail!("GitHub unreachable: {e:#}");
+    }
     if let (Err(memd_err), Err(_)) = (&memd_res, &engine_res) {
         anyhow::bail!("GitHub unreachable: {memd_err:#}");
     }

@@ -960,6 +960,7 @@ version = "0.4.1"
 dependencies = [
  "anyhow",
  "axum",
+ "base64",
  "clap",
  "dialoguer",
  "directories",

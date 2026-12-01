@@ -18,6 +18,8 @@ pub const DEFAULT_EMBED_MODEL: &str = "BAAI/bge-small-en-v1.5";
 pub const DEFAULT_MEILI_PORT: u16 = 7701;
 /// Default port for the always-on HTTP MCP endpoint.
 pub const DEFAULT_MCP_PORT: u16 = 7702;
+/// Default Meilisearch Lab API base URL (Lab mode).
+pub const DEFAULT_LAB_URL: &str = "https://api.lab.meilisearch.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,6 +30,7 @@ pub struct Config {
     pub embedder: EmbedderConfig,
     pub crawler: CrawlerConfig,
     pub update: UpdateConfig,
+    pub lab: LabConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +88,30 @@ pub struct CrawlerConfig {
 pub struct UpdateConfig {
     /// Automatically apply memd + engine updates found by the daily check.
     pub auto: bool,
+}
+
+/// Lab mode: memd becomes a client of the Meilisearch Lab Memory API instead
+/// of running its own Meilisearch. Tokens live in `lab-credentials.json`, never
+/// here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabConfig {
+    /// Use the Lab instead of the local engine (`memd login` sets it).
+    pub enabled: bool,
+    /// Lab API base URL.
+    pub url: String,
+    /// Push crawled files to the Lab as personal memories (off by default).
+    pub crawl: bool,
+}
+
+impl Default for LabConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: DEFAULT_LAB_URL.to_string(),
+            crawl: false,
+        }
+    }
 }
 
 impl Default for MeiliConfig {
@@ -237,6 +264,19 @@ mod tests {
     #[test]
     fn update_auto_defaults_to_true() {
         assert!(Config::default().update.auto);
+    }
+
+    #[test]
+    fn lab_defaults_to_off_with_the_public_url() {
+        let cfg: Config = toml::from_str("[update]\nauto = true\n").unwrap();
+        assert!(!cfg.lab.enabled);
+        assert!(!cfg.lab.crawl);
+        assert_eq!(cfg.lab.url, DEFAULT_LAB_URL);
+        let cfg: Config =
+            toml::from_str("[lab]\nenabled = true\nurl = \"http://127.0.0.1:3000\"\n").unwrap();
+        assert!(cfg.lab.enabled);
+        assert_eq!(cfg.lab.url, "http://127.0.0.1:3000");
+        assert!(!cfg.lab.crawl);
     }
 
     #[test]

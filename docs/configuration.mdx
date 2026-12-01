@@ -32,6 +32,11 @@ reconcile_secs = 3600
 
 [update]
 auto = true              # daily GitHub check; set to false to update only via `memd update`
+
+[lab]
+enabled = false          # Meilisearch Lab mode; set by `memd login` / `memd logout`
+url = "https://api.lab.meilisearch.com"
+crawl = false            # Lab mode: push crawled files as personal memories
 ```
 
 ## `[update]`
@@ -39,6 +44,17 @@ auto = true              # daily GitHub check; set to false to update only via `
 | Key | Default | Description |
 |-----|---------|-------------|
 | `auto` | `true` | Apply memd and engine updates found by the daemon's daily GitHub check. Set to `false` to update only via `memd update`. |
+
+## `[lab]`
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `enabled` | `false` | Use the [Meilisearch Lab](/lab) Memory API instead of a local Meilisearch. `memd login` sets it to `true`, `memd logout` back to `false`. |
+| `url` | `https://api.lab.meilisearch.com` | Lab API base URL (`memd login --url` changes it). |
+| `crawl` | `false` | In Lab mode, push the files the crawler indexes as **personal** memories. Off by default: the crawler does not run in Lab mode. |
+
+Tokens never go in `config.toml`: they live in
+`~/.config/memd/lab-credentials.json` (mode `0600`).
 
 ## Notes
 
@@ -55,6 +71,8 @@ auto = true              # daily GitHub check; set to false to update only via `
 | Path | Purpose |
 |------|---------|
 | `~/.config/memd/config.toml` | Configuration |
+| `~/.config/memd/lab-credentials.json` | Lab mode: OAuth tokens (mode `0600`) |
+| `<data dir>/lab-crawl-state.json` | Lab mode: path → content hash of files pushed by the crawler |
 | `<data dir>/bin/meilisearch-<version>` | Pinned Meilisearch binary |
 | `<data dir>/meili-data/` | Meilisearch database |
 | `<data dir>/memd.log` | Daemon log |

@@ -1,6 +1,7 @@
 //! MCP server transports: an always-on HTTP endpoint (mounted by the daemon)
 //! and a stdio bridge for stdio-only clients. Both share [`protocol`].
 
+pub(crate) mod lab;
 mod protocol;
 
 use crate::config::Config;
@@ -22,6 +23,24 @@ pub fn router(svc: MemoryService) -> Router {
         .with_state(Arc::new(svc))
 }
 
+/// The HTTP MCP endpoint in Lab mode, backed by the Lab Memory API.
+pub fn lab_router(client: crate::lab::LabClient) -> Router {
+    Router::new()
+        .route("/mcp", post(lab_mcp_handler))
+        .route("/health", axum::routing::get(|| async { "ok" }))
+        .with_state(Arc::new(client))
+}
+
+async fn lab_mcp_handler(
+    State(client): State<Arc<crate::lab::LabClient>>,
+    Json(msg): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    match lab::handle_message(&client, msg).await {
+        Some(response) => (StatusCode::OK, Json(response)),
+        None => (StatusCode::OK, Json(json!({}))),
+    }
+}
+
 async fn mcp_handler(
     State(svc): State<Arc<MemoryService>>,
     Json(msg): Json<Value>,
@@ -37,6 +56,11 @@ async fn mcp_handler(
 /// replies to stdout. A thin bridge straight to the local Meilisearch.
 pub async fn run_stdio() -> Result<()> {
     let cfg = Config::load_or_init()?;
+    let lab_client = if cfg.lab.enabled {
+        Some(crate::lab::LabClient::from_config(&cfg)?)
+    } else {
+        None
+    };
     let svc = MemoryService::from_config(&cfg);
 
     let stdin = tokio::io::stdin();
@@ -52,7 +76,11 @@ pub async fn run_stdio() -> Result<()> {
             Ok(v) => v,
             Err(_) => continue,
         };
-        if let Some(response) = protocol::handle_message(&svc, msg).await {
+        let response = match &lab_client {
+            Some(client) => lab::handle_message(client, msg).await,
+            None => protocol::handle_message(&svc, msg).await,
+        };
+        if let Some(response) = response {
             let mut out = serde_json::to_string(&response)?;
             out.push('\n');
             stdout.write_all(out.as_bytes()).await?;
