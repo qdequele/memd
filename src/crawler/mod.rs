@@ -45,15 +45,15 @@ pub struct CrawlSummary {
 /// Everything a scan or the watcher needs to decide whether a path qualifies
 /// and which scope it belongs to. Built once from the config.
 pub struct Crawler {
-    deny: GlobSet,
+    pub(crate) deny: GlobSet,
     /// Excluded directory names (`node_modules`) or trailing path fragments
     /// (`.claude/worktrees`).
     exclude: Vec<String>,
-    max_file_bytes: u64,
+    pub(crate) max_file_bytes: u64,
     /// Configured project roots.
-    roots: Vec<PathBuf>,
+    pub(crate) roots: Vec<PathBuf>,
     /// Agent knowledge roots (memories, global rules) that exist on this machine.
-    knowledge_roots: Vec<PathBuf>,
+    pub(crate) knowledge_roots: Vec<PathBuf>,
     /// Repository path → project entity id, refreshed by every scan.
     projects: RwLock<HashMap<String, String>>,
 }
@@ -98,7 +98,7 @@ impl Crawler {
 
     /// True if this directory must not be descended into: an excluded name or
     /// path fragment, or a linked git worktree.
-    fn dir_excluded(&self, dir: &Path) -> bool {
+    pub(crate) fn dir_excluded(&self, dir: &Path) -> bool {
         let s = dir.to_string_lossy();
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let by_name = self.exclude.iter().any(|e| {
@@ -112,7 +112,7 @@ impl Crawler {
     }
 
     /// True if any ancestor of `path` (up to the nearest root) is excluded.
-    fn under_excluded_dir(&self, path: &Path) -> bool {
+    pub(crate) fn under_excluded_dir(&self, path: &Path) -> bool {
         let stop = self.watch_roots().into_iter().find(|r| path.starts_with(r));
         let mut cur = path.parent();
         while let Some(dir) = cur {
@@ -129,7 +129,7 @@ impl Crawler {
 
     /// Whether a file is something the crawler indexes: classifiable by path,
     /// not denied, not inside an excluded directory, not too big.
-    fn qualifies(&self, path: &Path) -> Option<crate::memory::MemoryType> {
+    pub(crate) fn qualifies(&self, path: &Path) -> Option<crate::memory::MemoryType> {
         let ty = classify::classify_path(&path.to_string_lossy())?;
         if self.deny.is_match(path) || self.under_excluded_dir(path) {
             return None;
@@ -142,7 +142,7 @@ impl Crawler {
 
     /// Scope for a file under a project root: the nearest enclosing git
     /// repository, else the file's own directory.
-    fn project_scope(&self, root: &Path, file: &Path, cache: &mut ScopeCache) -> String {
+    pub(crate) fn project_scope(&self, root: &Path, file: &Path, cache: &mut ScopeCache) -> String {
         let dir = file.parent().unwrap_or(root).to_path_buf();
         if let Some(s) = cache.get(&dir) {
             return s.clone();
@@ -170,7 +170,7 @@ impl Crawler {
     /// Scope for a file under an agent knowledge root. Claude Code's memory
     /// directories are named after the project path they belong to (its slug),
     /// which `slugs` maps back to a real directory; everything else is global.
-    fn knowledge_scope(&self, file: &Path, slugs: &HashMap<String, PathBuf>) -> String {
+    pub(crate) fn knowledge_scope(&self, file: &Path, slugs: &HashMap<String, PathBuf>) -> String {
         let s = file.to_string_lossy();
         if let Some(i) = s.find("/.claude/projects/") {
             let rest = &s[i + "/.claude/projects/".len()..];
@@ -182,7 +182,7 @@ impl Crawler {
     }
 
     /// Scope for any file (used by the watcher, which has no scan context).
-    fn scope_for(&self, file: &Path) -> String {
+    pub(crate) fn scope_for(&self, file: &Path) -> String {
         if let Some(root) = self.roots.iter().find(|r| file.starts_with(r)) {
             return self.project_scope(root, file, &mut HashMap::new());
         }
@@ -219,7 +219,7 @@ impl Crawler {
     }
 }
 
-type ScopeCache = HashMap<PathBuf, String>;
+pub(crate) type ScopeCache = HashMap<PathBuf, String>;
 
 /// Claude Code names a project's memory directory after its path with every
 /// non-alphanumeric character replaced by `-`.
@@ -892,7 +892,7 @@ pub fn last_summary() -> Option<CrawlSummary> {
     serde_json::from_value(state.get("last_crawl")?.clone()).ok()
 }
 
-fn save_summary(summary: &CrawlSummary) -> Result<()> {
+pub(crate) fn save_summary(summary: &CrawlSummary) -> Result<()> {
     let path = paths::state_file()?;
     let mut state: Value = std::fs::read_to_string(&path)
         .ok()
@@ -924,7 +924,7 @@ fn build_globset(patterns: &[String]) -> Result<GlobSet> {
     Ok(builder.build()?)
 }
 
-fn file_too_big(path: &Path, max: u64) -> bool {
+pub(crate) fn file_too_big(path: &Path, max: u64) -> bool {
     std::fs::metadata(path)
         .map(|m| m.len() > max)
         .unwrap_or(true)

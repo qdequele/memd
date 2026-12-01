@@ -698,7 +698,7 @@ pub fn path_id(path: &str) -> String {
 }
 
 /// Derive a short title from free-text content (first non-empty line).
-fn derive_title(content: &str) -> Option<String> {
+pub(crate) fn derive_title(content: &str) -> Option<String> {
     let line = content.lines().map(str::trim).find(|l| !l.is_empty())?;
     let trimmed = line.trim_start_matches('#').trim();
     let title: String = trimmed.chars().take(80).collect();
@@ -707,7 +707,7 @@ fn derive_title(content: &str) -> Option<String> {
 
 /// Title from a YAML front matter block: `description:` first (what agents
 /// write their memory summaries into), else `name:`/`title:`.
-fn frontmatter_title(content: &str) -> Option<String> {
+pub(crate) fn frontmatter_title(content: &str) -> Option<String> {
     let rest = content.strip_prefix("---")?;
     let end = rest.find("\n---")?;
     let block = &rest[..end];
@@ -724,7 +724,7 @@ fn frontmatter_title(content: &str) -> Option<String> {
 }
 
 /// Title for a crawled file: its file name.
-fn file_title(path: &str) -> String {
+pub(crate) fn file_title(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())

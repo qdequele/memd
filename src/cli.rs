@@ -44,7 +44,10 @@ pub async fn up(foreground: bool) -> Result<()> {
 
     let cfg = Config::load_or_init()?;
     let svc = MemoryService::from_config(&cfg);
-    match up_action(daemon_healthy(&cfg).await, svc.client().is_healthy().await) {
+    // Lab mode runs no engine: only the MCP endpoint says the daemon is up.
+    let lab = cfg.lab.enabled;
+    let engine_up = || async { lab || svc.client().is_healthy().await };
+    match up_action(daemon_healthy(&cfg).await, engine_up().await) {
         UpAction::AlreadyRunning => {
             println!(
                 "memd is already running (MCP on http://{}:{}).",
@@ -70,7 +73,7 @@ pub async fn up(foreground: bool) -> Result<()> {
     // Wait for both the MCP endpoint and Meilisearch to come up.
     print!("Waiting for daemon to become healthy");
     for _ in 0..120 {
-        if daemon_healthy(&cfg).await && svc.client().is_healthy().await {
+        if daemon_healthy(&cfg).await && engine_up().await {
             println!(
                 "\nmemd is up. MCP: http://{}:{}/mcp",
                 cfg.mcp.host, cfg.mcp.port
@@ -171,7 +174,21 @@ pub async fn status() -> Result<()> {
         }
     }
 
-    let mcp_up = daemon_healthy(&cfg).await;
+    print_daemon_status(&cfg).await;
+
+    match crawler::last_summary() {
+        Some(s) => println!(
+            "Last crawl:   {} indexed, {} skipped, {} deleted, {} errors (at {})",
+            s.indexed, s.skipped, s.deleted, s.errors, s.finished_at
+        ),
+        None => println!("Last crawl:   never"),
+    }
+    Ok(())
+}
+
+/// The MCP endpoint, service, updates and agents part of `memd status`.
+pub(crate) async fn print_daemon_status(cfg: &Config) {
+    let mcp_up = daemon_healthy(cfg).await;
     println!(
         "MCP endpoint: {} (http://{}:{}/mcp)",
         health_label(mcp_up),
@@ -209,15 +226,6 @@ pub async fn status() -> Result<()> {
         };
         println!("  {:<13} {}", agent.name, line);
     }
-
-    match crawler::last_summary() {
-        Some(s) => println!(
-            "Last crawl:   {} indexed, {} skipped, {} deleted, {} errors (at {})",
-            s.indexed, s.skipped, s.deleted, s.errors, s.finished_at
-        ),
-        None => println!("Last crawl:   never"),
-    }
-    Ok(())
 }
 
 /// Print (and optionally follow) the daemon log file.
@@ -601,6 +609,9 @@ pub async fn setup(no_hooks: bool, agents: Option<Vec<String>>) -> Result<()> {
     // 2. Ensure config exists (generates a local master key on first run).
     let cfg = Config::load_or_init()?;
     println!("✓ config: {}", paths::config_file()?.display());
+    if cfg.lab.enabled {
+        crate::lab::cli::require_login(&cfg).await?;
+    }
 
     // 3. Start the daemon as a managed service.
     if cfg!(target_os = "macos") {
@@ -742,7 +753,7 @@ fn configure_agents(
 /// session start.
 /// Read the hook payload from stdin when it is piped (hooks always pipe a JSON
 /// object); never block on an interactive terminal.
-fn read_hook_payload() -> Value {
+pub(crate) fn read_hook_payload() -> Value {
     use std::io::{IsTerminal, Read};
     if std::io::stdin().is_terminal() {
         return Value::Null;
@@ -1188,9 +1199,9 @@ pub async fn unrelate(subject: String, predicate: String, object: String) -> Res
 }
 
 /// The last exchange of a session, as an end-of-turn hook sees it.
-struct Turn {
-    user: String,
-    assistant: Option<String>,
+pub(crate) struct Turn {
+    pub(crate) user: String,
+    pub(crate) assistant: Option<String>,
 }
 
 /// Pull the final user/assistant exchange out of a hook payload, whichever
@@ -1198,7 +1209,7 @@ struct Turn {
 /// - Gemini CLI `AfterAgent`: `prompt` + `prompt_response` inline;
 /// - Codex `Stop`: `last_assistant_message` + a JSONL transcript;
 /// - Claude Code `Stop`: a JSONL transcript.
-fn turn_from_payload(payload: &Value) -> Option<Turn> {
+pub(crate) fn turn_from_payload(payload: &Value) -> Option<Turn> {
     if let Some(prompt) = payload.get("prompt").and_then(|v| v.as_str()) {
         return Some(Turn {
             user: prompt.to_string(),
@@ -1270,7 +1281,7 @@ pub async fn capture(agent: Option<String>) -> Result<()> {
 /// The auto-capture gate. Besides the intent phrase, the message must look
 /// like something a person typed: short, and not a system/skill/agent
 /// injection that merely happens to contain the word "remember".
-fn is_capturable(user: &str) -> bool {
+pub(crate) fn is_capturable(user: &str) -> bool {
     let t = user.trim();
     if t.is_empty() || t.chars().count() > 1500 || t.starts_with('<') {
         return false;
@@ -1330,7 +1341,7 @@ async fn require_daemon(cfg: &Config) -> Result<MemoryService> {
     Ok(svc)
 }
 
-async fn daemon_healthy(cfg: &Config) -> bool {
+pub(crate) async fn daemon_healthy(cfg: &Config) -> bool {
     let url = format!("http://{}:{}/health", cfg.mcp.host, cfg.mcp.port);
     reqwest::Client::new()
         .get(&url)
@@ -1341,12 +1352,12 @@ async fn daemon_healthy(cfg: &Config) -> bool {
         .unwrap_or(false)
 }
 
-fn health_label(up: bool) -> &'static str {
+pub(crate) fn health_label(up: bool) -> &'static str {
     if up { "up" } else { "down" }
 }
 
 /// Format unix seconds as RFC3339 for human output.
-fn format_ts(secs: i64) -> String {
+pub(crate) fn format_ts(secs: i64) -> String {
     time::OffsetDateTime::from_unix_timestamp(secs)
         .ok()
         .and_then(|t| {
@@ -1357,7 +1368,7 @@ fn format_ts(secs: i64) -> String {
 }
 
 /// Spawn `memd serve` as a detached background process (non-macOS path).
-fn spawn_detached() -> Result<()> {
+pub(crate) fn spawn_detached() -> Result<()> {
     let exe = std::env::current_exe()?;
     std::process::Command::new(exe)
         .arg("serve")
@@ -1459,7 +1470,7 @@ fn has_save_intent(s: &str) -> bool {
 }
 
 /// Truncate to at most `n` chars on a char boundary, adding an ellipsis.
-fn truncate(s: &str, n: usize) -> String {
+pub(crate) fn truncate(s: &str, n: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= n {
         return s.to_string();
@@ -1539,7 +1550,7 @@ async fn fix_db_mismatch() -> Result<()> {
 
 /// Parse a `--since` value: unix seconds, or a relative span like `30d`, `12h`,
 /// `45m`, `90s`.
-fn parse_since(s: &str) -> Result<i64> {
+pub(crate) fn parse_since(s: &str) -> Result<i64> {
     let s = s.trim();
     if let Ok(secs) = s.parse::<i64>() {
         return Ok(secs);
@@ -1582,14 +1593,20 @@ pub async fn update(check_only: bool) -> Result<()> {
         cfg.meilisearch.version
     );
     let memd_res = crate::update::check::latest_release(crate::update::check::MEMD_REPO).await;
-    let engine_res = crate::update::check::latest_release(crate::update::check::ENGINE_REPO).await;
+    let engine_res = if cfg.lab.enabled {
+        Err(anyhow::anyhow!("no engine in Lab mode"))
+    } else {
+        crate::update::check::latest_release(crate::update::check::ENGINE_REPO).await
+    };
     if let Err(e) = &memd_res {
         eprintln!("warning: could not check memd releases: {e:#}");
     }
-    if let Err(e) = &engine_res {
+    if let Err(e) = &engine_res
+        && !cfg.lab.enabled
+    {
         eprintln!("warning: could not check Meilisearch releases: {e:#}");
     }
-    if memd_res.is_err() && engine_res.is_err() {
+    if memd_res.is_err() && (engine_res.is_err() || cfg.lab.enabled) {
         bail!("GitHub is unreachable — try again later");
     }
     let memd_rel = memd_res.ok();
@@ -1649,10 +1666,39 @@ pub async fn update(check_only: bool) -> Result<()> {
     Ok(())
 }
 
+/// Restart the daemon if it is running, so a mode change (login/logout)
+/// takes effect. Silent when it is not running.
+pub(crate) async fn restart_if_running(cfg: &Config) -> Result<()> {
+    if !daemon_healthy(cfg).await {
+        return Ok(());
+    }
+    println!("Restarting the memd daemon…");
+    if launchd::is_installed() {
+        return restart_service(cfg).await;
+    }
+    down().await?;
+    for _ in 0..20 {
+        if !daemon_healthy(cfg).await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    spawn_detached()?;
+    for _ in 0..40 {
+        if daemon_healthy(cfg).await {
+            println!("Daemon restarted.");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    println!("The daemon did not come back yet — check `memd status` / `memd logs`.");
+    Ok(())
+}
+
 /// Restart the daemon so a swapped binary / prepared migration takes effect,
 /// then poll until it reports healthy again (engine imports can take longer —
 /// we report, not fail, on timeout).
-async fn restart_service(cfg: &Config) -> Result<()> {
+pub(crate) async fn restart_service(cfg: &Config) -> Result<()> {
     if launchd::is_installed() {
         launchd::unload()?;
         tokio::time::sleep(Duration::from_millis(500)).await;

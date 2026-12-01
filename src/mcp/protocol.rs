@@ -15,8 +15,8 @@ use crate::memory::{
 };
 use serde_json::{Value, json};
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
-const SERVER_NAME: &str = "memd";
+pub(super) const PROTOCOL_VERSION: &str = "2024-11-05";
+pub(super) const SERVER_NAME: &str = "memd";
 
 /// Handle one JSON-RPC message. Returns `Some(response)` for requests and
 /// `None` for notifications (which get no reply).
@@ -573,13 +573,13 @@ async fn entity_arg(svc: &MemoryService, args: &Value) -> anyhow::Result<Option<
     }
 }
 
-fn str_field(args: &Value, key: &str) -> Option<String> {
+pub(super) fn str_field(args: &Value, key: &str) -> Option<String> {
     args.get(key)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
 }
 
-fn str_array(args: &Value, key: &str) -> Vec<String> {
+pub(super) fn str_array(args: &Value, key: &str) -> Vec<String> {
     args.get(key)
         .and_then(|v| v.as_array())
         .map(|a| {
@@ -591,20 +591,20 @@ fn str_array(args: &Value, key: &str) -> Vec<String> {
 }
 
 /// Wrap a JSON value as MCP tool result content (pretty-printed text).
-fn tool_text(value: &Value) -> Value {
+pub(super) fn tool_text(value: &Value) -> Value {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
     json!({ "content": [{ "type": "text", "text": text }], "isError": false })
 }
 
-fn tool_error(message: &str) -> Value {
+pub(super) fn tool_error(message: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": message }], "isError": true })
 }
 
-fn ok(id: Value, result: Value) -> Value {
+pub(super) fn ok(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn err(id: Value, code: i64, message: &str) -> Value {
+pub(super) fn err(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 

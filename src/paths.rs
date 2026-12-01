@@ -23,6 +23,16 @@ pub fn config_file() -> Result<PathBuf> {
     Ok(home.join(".config").join("memd").join("config.toml"))
 }
 
+/// `~/.config/memd/lab-credentials.json`: Lab tokens or API key (mode 0600).
+pub fn lab_credentials_file() -> Result<PathBuf> {
+    Ok(config_file()?.with_file_name("lab-credentials.json"))
+}
+
+/// Lab-mode crawler state: file path -> content hash of what was pushed.
+pub fn lab_crawl_state_file() -> Result<PathBuf> {
+    Ok(data_dir()?.join("lab-crawl-state.json"))
+}
+
 /// Root data directory (created on demand).
 pub fn data_dir() -> Result<PathBuf> {
     let dir = project_dirs()?.data_dir().to_path_buf();
