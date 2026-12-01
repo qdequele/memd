@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/qdequele/memd/compare/v0.5.0...v0.6.0) (2026-12-01)
+
+
+### Features
+
+* **lab:** the crawler is on by default in Lab mode ([ae771b4](https://github.com/qdequele/memd/commit/ae771b4a9ff2215ea58f4cdde06f2bfacb9a61ca))
+* **lab:** the crawler is on by default in Lab mode ([f12ddfa](https://github.com/qdequele/memd/commit/f12ddfa92e9b6c0b733892ec7d7d49d3c1ddd6b8))
+
 ## [0.5.0](https://github.com/qdequele/memd/compare/v0.4.1...v0.5.0) (2026-12-01)
 
 
