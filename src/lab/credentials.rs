@@ -2,7 +2,8 @@
 //!
 //! Holds the OAuth token pair `memd login` obtains: memd signs in as a
 //! person, never with a team API key. The secrets never reach the config file, the logs
-//! or any `Debug` output.
+//! or any `Debug` output. A connection acts in one Lab project, picked on the
+//! Lab's consent page; the file also remembers which one (not a secret).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,30 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// The Lab project a connection acts in, as `GET /memory` names it. One
+/// sign-in is one project: every memory memd reads or writes is that
+/// project's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabProject {
+    pub id: String,
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    pub name: String,
+}
+
+impl LabProject {
+    /// `name (ref)`, or whichever of the two is known.
+    pub fn label(&self) -> String {
+        match (self.name.trim(), self.r#ref.trim()) {
+            ("", "") => self.id.clone(),
+            (name, "") => name.to_string(),
+            ("", r) => r.to_string(),
+            (name, r) => format!("{name} ({r})"),
+        }
+    }
+}
+
 /// What `lab-credentials.json` holds.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,6 +75,10 @@ pub struct Credentials {
     /// Access token expiry, unix seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    /// The Lab project the connection acts in, as the Lab named it at
+    /// sign-in (shown offline; `GET /memory` is the live answer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<LabProject>,
 }
 
 impl fmt::Debug for Credentials {
@@ -62,6 +91,7 @@ impl fmt::Debug for Credentials {
             .field("access_token", &redact(&self.access_token))
             .field("refresh_token", &redact(&self.refresh_token))
             .field("expires_at", &self.expires_at)
+            .field("project", &self.project)
             .finish()
     }
 }
@@ -160,6 +190,11 @@ mod tests {
             access_token: Some(Secret::new("sxat_ACCESS")),
             refresh_token: Some(Secret::new("sxrt_REFRESH")),
             expires_at: Some(1_000),
+            project: Some(LabProject {
+                id: "0b6c4f7e-0000-4000-8000-000000000001".into(),
+                r#ref: "abcdefghijkl".into(),
+                name: "Backend".into(),
+            }),
         }
     }
 
@@ -195,6 +230,26 @@ mod tests {
         assert!(Credentials::remove(&path).unwrap());
         assert!(!Credentials::remove(&path).unwrap());
         assert_eq!(Credentials::load_from(&path).unwrap(), None);
+    }
+
+    #[test]
+    fn the_project_is_remembered_and_labelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lab-credentials.json");
+        oauth().save_to(&path).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["project"]["ref"], "abcdefghijkl");
+        let loaded = Credentials::load_from(&path).unwrap().unwrap();
+        assert_eq!(loaded.project.unwrap().label(), "Backend (abcdefghijkl)");
+        let p = |id: &str, r: &str, name: &str| LabProject {
+            id: id.into(),
+            r#ref: r.into(),
+            name: name.into(),
+        };
+        assert_eq!(p("i", "", "Web").label(), "Web");
+        assert_eq!(p("i", "r", "").label(), "r");
+        assert_eq!(p("i", "", "").label(), "i");
     }
 
     #[test]

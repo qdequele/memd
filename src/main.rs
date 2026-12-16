@@ -74,7 +74,8 @@ enum Command {
         /// Short title.
         #[arg(long)]
         title: Option<String>,
-        /// Lab mode only: `personal` (only you) or `team` (the whole team).
+        /// Lab mode only: `personal` (only you) or `team` (the team members
+        /// who use the Lab project).
         #[arg(long, value_name = "personal|team")]
         visibility: Option<String>,
     },
@@ -217,8 +218,9 @@ enum Command {
         #[arg(long)]
         fix: bool,
     },
-    /// Sign in to Meilisearch Lab and switch to Lab mode (memories in your
-    /// team's Meilisearch instance).
+    /// Sign in to Meilisearch Lab and switch to Lab mode (memories in the
+    /// Memory of the Lab project picked on the consent page). Run it again to
+    /// switch project.
     Login {
         /// Lab API base URL (default: the `[lab] url` config value).
         #[arg(long)]

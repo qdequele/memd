@@ -1,8 +1,10 @@
 //! CLI commands in Lab mode: login/logout, add, search, forget, the session
 //! hooks (`context`, `capture`), status and doctor, against the Lab API.
 
-use super::client::{LabClient, ListQuery, MemoryRow, MemorySettings, NewMemory, SearchRequest};
-use super::credentials::{AuthKind, Credentials};
+use super::client::{
+    LabClient, ListQuery, MemoryRow, MemorySettings, NO_MEILISEARCH_HINT, NewMemory, SearchRequest,
+};
+use super::credentials::{AuthKind, Credentials, LabProject};
 use super::scope::portable_scope;
 use super::{crawl, oauth};
 use crate::cli::{daemon_healthy, format_ts, parse_since, truncate};
@@ -17,7 +19,9 @@ use std::path::PathBuf;
 /// `memd login [--url] [--device | --browser]`: the OAuth sign-in, in the
 /// browser or with a code typed on any device (picked from the environment
 /// unless forced). memd acts as the person who signed in, so personal
-/// memories work; there is no API-key login.
+/// memories work; there is no API-key login. The connection acts in the one
+/// Lab project picked on the consent page; signing in again (to switch
+/// project) replaces the previous connection, whose tokens are revoked.
 pub async fn login(url: Option<String>, flow: Option<oauth::Flow>) -> Result<()> {
     let mut cfg = Config::load_or_init()?;
     let url = url
@@ -37,17 +41,31 @@ pub async fn login(url: Option<String>, flow: Option<oauth::Flow>) -> Result<()>
         _ = tokio::signal::ctrl_c() => bail!("sign-in cancelled; nothing was saved"),
     };
 
+    let mut creds = creds;
     let client = LabClient::new(&url, Some(creds.clone()), None);
     let settings = client.settings().await;
+    creds.project = settings.as_ref().ok().and_then(|s| s.project.clone());
 
     let path = paths::lab_credentials_file()?;
+    // The previous connection (another project, or the same one again) ends.
+    if let Ok(Some(previous)) = Credentials::load_from(&path) {
+        revoke(&previous).await;
+    }
     creds.save_to(&path)?;
     crawl::reset_state();
     cfg.lab.enabled = true;
     cfg.lab.url = url.clone();
     cfg.save()?;
     println!("✓ signed in to Meilisearch Lab ({url})");
-    println!("✓ Lab mode on: memories are now stored in your team's Meilisearch instance");
+    match &creds.project {
+        Some(p) => println!(
+            "✓ Lab mode on: memories are stored in the Memory of the Lab project {}, shared with the team members who use it",
+            p.label()
+        ),
+        None => println!(
+            "✓ Lab mode on: memories are stored in the Memory of the Lab project you picked"
+        ),
+    }
     if cfg.lab.crawl {
         println!(
             "✓ crawler on: the files it indexes are pushed as personal memories (`[lab] crawl = false` keeps them on this machine)"
@@ -109,17 +127,26 @@ async fn revoke(creds: &Credentials) {
 }
 
 fn print_settings(s: &MemorySettings) {
+    for line in settings_lines(s) {
+        println!("{line}");
+    }
+}
+
+/// What `print_settings` prints: the Memory of the connection's project.
+pub fn settings_lines(s: &MemorySettings) -> Vec<String> {
+    let mut out = Vec::new();
     if !s.enabled {
         if s.can_enable.unwrap_or(false) {
-            println!(
-                "• Memory is not on yet for this team; it turns on with its defaults at the first save."
+            out.push(
+                "• Memory is not on yet in this project; it turns on with its defaults at the first save."
+                    .to_string(),
             );
         } else {
-            println!(
-                "⚠ Memory is off and cannot turn on: the team has no usable Meilisearch instance (add one in the Lab console)."
-            );
+            out.push(format!(
+                "⚠ Memory is off and cannot turn on: this project has no usable Meilisearch ({NO_MEILISEARCH_HINT})."
+            ));
         }
-        return;
+        return out;
     }
     let mut kinds = Vec::new();
     if s.allow_personal.unwrap_or(false) {
@@ -128,9 +155,8 @@ fn print_settings(s: &MemorySettings) {
     if s.allow_team.unwrap_or(false) {
         kinds.push("team");
     }
-    println!(
-        "✓ Memory is on (instance {}, index {}); accepts {} memories{}",
-        s.instance_name.as_deref().unwrap_or("?"),
+    out.push(format!(
+        "✓ Memory is on (index {}); accepts {} memories{}",
         s.index_uid.as_deref().unwrap_or("?"),
         if kinds.is_empty() {
             "no".to_string()
@@ -142,16 +168,31 @@ fn print_settings(s: &MemorySettings) {
         } else {
             ""
         }
-    );
+    ));
     if let Some(e) = &s.semantic_error {
-        println!("  semantic search unavailable: {e}");
+        out.push(format!("  semantic search unavailable: {e}"));
     }
     if let Some(f) = &s.last_failure {
-        println!(
+        out.push(format!(
             "  last failure: {} {}",
             f.kind.as_deref().unwrap_or(""),
             f.code.as_deref().unwrap_or("")
-        );
+        ));
+    }
+    out
+}
+
+/// The `Project:` line of `status` and `doctor`: the live answer, else the
+/// project remembered at sign-in.
+pub fn project_line(live: Option<&LabProject>, remembered: Option<&LabProject>) -> String {
+    const SWITCH: &str = "one memd works in one project; `memd login` again to pick another";
+    match (live, remembered) {
+        (Some(p), _) => format!("{} — {SWITCH}", p.label()),
+        (None, Some(p)) => format!(
+            "{} (as named at sign-in; the Lab did not confirm it)",
+            p.label()
+        ),
+        (None, None) => "unknown — run `memd login` and pick a project".to_string(),
     }
 }
 
@@ -166,6 +207,9 @@ pub async fn require_login(cfg: &Config) -> Result<()> {
         .await
         .with_context(|| "the Meilisearch Lab login does not work; run `memd login`")?;
     println!("✓ signed in to Meilisearch Lab ({})", client.base_url());
+    if let Some(p) = &s.project {
+        println!("✓ Lab project: {}", p.label());
+    }
     print_settings(&s);
     Ok(())
 }
@@ -419,7 +463,11 @@ pub async fn context(
     if rows.is_empty() {
         return Ok(());
     }
-    let out = render_context(&portable.scope, &rows);
+    let project = Credentials::load_from(&paths::lab_credentials_file()?)
+        .ok()
+        .flatten()
+        .and_then(|c| c.project);
+    let out = render_context(&portable.scope, &rows, project.as_ref());
     match format {
         "json" => {
             let v = serde_json::json!({
@@ -432,10 +480,13 @@ pub async fn context(
     Ok(())
 }
 
-fn render_context(scope: &str, rows: &[MemoryRow]) -> String {
+fn render_context(scope: &str, rows: &[MemoryRow], project: Option<&LabProject>) -> String {
     let mut out = String::from("## Memory (memd, Meilisearch Lab)\n");
+    let project = project
+        .map(|p| format!("the Lab project {}", p.label()))
+        .unwrap_or_else(|| "its Lab project".to_string());
     out.push_str(&format!(
-        "Long-term memory shared with your team through Meilisearch Lab (scope: `{scope}`). \
+        "Long-term memory of {project}, shared with the team members who use it (scope: `{scope}`). \
          Save durable facts with `save_memory` (team by default, `visibility: \"personal\"` for \
          private ones; never secrets); call `read_memory(<id>)` for the full text.\n\n"
     ));
@@ -550,7 +601,16 @@ pub async fn status(cfg: &Config) -> Result<()> {
     let client = client(cfg)?;
     println!("Mode:         Meilisearch Lab ({})", client.base_url());
     println!("Login:        {}", login_label(creds.as_ref()));
-    match client.settings().await {
+    let remembered = creds.as_ref().and_then(|c| c.project.clone());
+    let settings = client.settings().await;
+    println!(
+        "Project:      {}",
+        project_line(
+            settings.as_ref().ok().and_then(|s| s.project.as_ref()),
+            remembered.as_ref()
+        )
+    );
+    match settings {
         Ok(s) => {
             println!("  valid:      yes");
             print!("Memory:       ");
@@ -620,11 +680,18 @@ pub async fn doctor(cfg: &Config) -> Result<()> {
         Ok(_) => println!("Lab:           reachable ({})", client.base_url()),
         Err(e) => println!("Lab:           UNREACHABLE — {e:#}"),
     }
+    let creds = creds.ok().flatten();
+    println!("Login:         {}", login_label(creds.as_ref()));
+    let remembered = creds.as_ref().and_then(|c| c.project.clone());
+    let settings = client.settings().await;
     println!(
-        "Login:         {}",
-        login_label(creds.ok().flatten().as_ref())
+        "Project:       {}",
+        project_line(
+            settings.as_ref().ok().and_then(|s| s.project.as_ref()),
+            remembered.as_ref()
+        )
     );
-    match client.settings().await {
+    match settings {
         Ok(s) => {
             println!("  valid:       yes");
             print!("Memory:        ");
@@ -748,11 +815,73 @@ mod tests {
             "snippet".into(),
             serde_json::json!("We **deploy** on Fridays"),
         );
-        let out = render_context("github.com/org/repo", &[r]);
+        let out = render_context("github.com/org/repo", &[r.clone()], None);
         assert!(out.contains("github.com/org/repo"));
+        assert!(out.contains("its Lab project"), "{out}");
+        let p = LabProject {
+            id: "i".into(),
+            r#ref: "abcdefghijkl".into(),
+            name: "Backend".into(),
+        };
+        let named = render_context("github.com/org/repo", &[r], Some(&p));
+        assert!(
+            named.contains(
+                "the Lab project Backend (abcdefghijkl), shared with the team members who use it"
+            ),
+            "{named}"
+        );
         assert!(
             out.contains("**[decision]** Deploys (personal) — We deploy on Fridays `id:a`"),
             "{out}"
         );
+    }
+
+    fn project(name: &str) -> LabProject {
+        LabProject {
+            id: "0b6c4f7e-0000-4000-8000-000000000001".into(),
+            r#ref: "abcdefghijkl".into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn settings_name_no_instance_and_say_how_to_attach_a_meilisearch() {
+        let on: MemorySettings = serde_json::from_value(serde_json::json!({
+            "enabled": true, "index_uid": "lab-memory", "allow_personal": true,
+            "allow_team": true, "semantic": true, "project": {"id": "i", "ref": "r", "name": "n"}
+        }))
+        .unwrap();
+        let lines = settings_lines(&on);
+        assert_eq!(
+            lines[0],
+            "✓ Memory is on (index lab-memory); accepts personal and team memories, semantic search on"
+        );
+        let pending = MemorySettings {
+            can_enable: Some(true),
+            ..Default::default()
+        };
+        assert!(settings_lines(&pending)[0].contains("turns on with its defaults"));
+        let no_meili = MemorySettings {
+            can_enable: Some(false),
+            ..Default::default()
+        };
+        let line = &settings_lines(&no_meili)[0];
+        assert!(line.contains("no usable Meilisearch"), "{line}");
+        assert!(line.contains("Lab console"), "{line}");
+    }
+
+    #[test]
+    fn the_project_line_prefers_the_lab_and_says_how_to_switch() {
+        let live = project("Backend");
+        let old = project("Old name");
+        let l = project_line(Some(&live), Some(&old));
+        assert!(l.starts_with("Backend (abcdefghijkl)"), "{l}");
+        assert!(l.contains("`memd login` again"), "{l}");
+        let l = project_line(None, Some(&old));
+        assert!(
+            l.starts_with("Old name (abcdefghijkl)") && l.contains("did not confirm"),
+            "{l}"
+        );
+        assert!(project_line(None, None).contains("pick a project"));
     }
 }

@@ -2,6 +2,10 @@
 //! client registration (RFC 7591), authorization code + PKCE S256 (RFC 7636)
 //! over a loopback redirect (RFC 8252), device authorization (RFC 8628) for a
 //! machine with no browser, and refresh-token rotation.
+//!
+//! memd sends no project: the user picks the team and the Lab project on the
+//! Lab's consent page (browser or device), and the tokens act in that project
+//! only. One sign-in is one project.
 
 use super::credentials::{Credentials, Secret};
 use anyhow::{Context, Result, bail};
@@ -53,14 +57,47 @@ fn http() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// An error answered by an OAuth endpoint (RFC 6749 section 5.2).
+#[derive(Debug, Clone)]
+pub struct OAuthError {
+    /// What memd was doing (`token refresh`, ...).
+    pub what: String,
+    /// The OAuth `error` code, e.g. `invalid_grant`.
+    pub error: Option<String>,
+    /// `error_description`, else the code, else the HTTP status.
+    pub detail: String,
+}
+
+impl std::fmt::Display for OAuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.what, self.detail)
+    }
+}
+
+impl std::error::Error for OAuthError {}
+
+/// The OAuth error code of `e`, if it is an [`OAuthError`].
+pub fn oauth_error_code(e: &anyhow::Error) -> Option<&str> {
+    e.downcast_ref::<OAuthError>()
+        .and_then(|o| o.error.as_deref())
+}
+
 /// Turn a non-success OAuth response into a readable error.
 async fn oauth_error(what: &str, resp: reqwest::Response) -> anyhow::Error {
     let status = resp.status();
     let body: Option<OAuthErrorBody> = resp.json().await.ok();
-    let detail = body
-        .and_then(|b| b.error_description.or(b.error))
+    let (error, description) = body
+        .map(|b| (b.error, b.error_description))
+        .unwrap_or_default();
+    let detail = description
+        .or_else(|| error.clone())
         .unwrap_or_else(|| status.to_string());
-    anyhow::anyhow!("{what} failed: {detail}")
+    OAuthError {
+        what: what.to_string(),
+        error,
+        detail,
+    }
+    .into()
 }
 
 /// `GET {lab_url}/.well-known/oauth-authorization-server`.
@@ -374,6 +411,7 @@ pub async fn browser_login(lab_url: &str, meta: ServerMetadata) -> Result<Creden
         .await
     });
     println!("Opening your browser to sign in to Meilisearch Lab.");
+    println!("{CONSENT_NOTE}");
     println!("If it does not open, visit this URL on this machine:\n\n  {url}\n");
     println!("(No browser on this machine? Run `memd login --device` instead.)");
     if !open_browser(&url) {
@@ -402,6 +440,7 @@ fn credentials(
     token_endpoint: String,
     tokens: TokenResponse,
 ) -> Credentials {
+    // The project is learnt after the sign-in, from `GET /memory`.
     let mut creds = Credentials {
         lab_url: lab_url.to_string(),
         client_id: Some(client_id),
@@ -567,11 +606,16 @@ pub async fn poll_for_tokens(
     }
 }
 
+/// What the user picks on the Lab's consent page, printed by both flows.
+pub const CONSENT_NOTE: &str = "On the Lab's page, pick the team and the project memd works in: \
+every memory memd reads and saves belongs to that project, shared with the team members who use it.";
+
 fn print_device_codes(auth: &DeviceAuthorization) {
     println!("To sign in to Meilisearch Lab, open this page on any device:\n");
     println!("  {}\n", auth.verification_uri);
     println!("and enter the code:\n");
     println!("  {}\n", auth.user_code);
+    println!("{CONSENT_NOTE}\n");
     if let Some(complete) = &auth.verification_uri_complete {
         println!("Or open this link, which carries the code:\n");
         println!("  {complete}\n");
@@ -946,6 +990,25 @@ mod tests {
         assert!(err.contains("expired"), "{err}");
         // At most two polls fit in 12 Lab seconds at an interval of 5.
         assert!((1..=2).contains(&m.polled.lock().unwrap().len()));
+    }
+
+    #[tokio::test]
+    async fn a_refused_refresh_keeps_the_oauth_error_code() {
+        let (base, _) = spawn_device_mock(mock(vec![(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_grant",
+                   "error_description": "The connection's user, team or project is no longer active"}),
+        )]))
+        .await;
+        let e = refresh(&format!("{base}/oauth/token"), Some("sxc_dev"), "sxrt_1")
+            .await
+            .unwrap_err();
+        assert_eq!(oauth_error_code(&e), Some("invalid_grant"));
+        assert_eq!(
+            e.to_string(),
+            "token refresh failed: The connection's user, team or project is no longer active"
+        );
+        assert_eq!(oauth_error_code(&anyhow::anyhow!("other")), None);
     }
 
     #[tokio::test]

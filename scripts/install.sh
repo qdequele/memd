@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | bash
 #
-# Meilisearch Lab mode (memories in your team's Lab Memory instead of a local
-# engine):
+# Meilisearch Lab mode (memories in the Memory of a Lab project, shared with
+# the team members who use it, instead of a local engine; you pick the team and
+# the project when you sign in):
 #
 #   curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
 #

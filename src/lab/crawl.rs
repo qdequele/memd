@@ -7,7 +7,7 @@
 //! small local state file (path -> content hash) keeps unchanged files from
 //! being resent on every reconcile.
 
-use super::client::{BatchRequest, LabClient, NewMemory};
+use super::client::{BatchRequest, LabClient, NewMemory, is_no_meilisearch};
 use super::scope::portable_scope;
 use crate::config::Config;
 use crate::crawler::{CrawlSummary, Crawler, ScopeCache, claude_slug};
@@ -58,7 +58,7 @@ impl LabCrawlState {
     }
 }
 
-/// Forget what was pushed (e.g. after logging in to another team).
+/// Forget what was pushed (e.g. after signing in to another Lab project).
 pub fn reset_state() {
     if let Ok(p) = paths::lab_crawl_state_file() {
         let _ = std::fs::remove_file(p);
@@ -201,14 +201,17 @@ fn read_text(path: &Path) -> Option<String> {
         .filter(|t| !t.trim().is_empty())
 }
 
-/// Send planned batches, updating `state` for each one that succeeded.
+/// Send planned batches, updating `state` for each one that succeeded. A
+/// project with no usable Meilisearch refuses every batch: the first refusal
+/// stops the pass (the rest count as errors) and says what to do.
 async fn push(
     client: &LabClient,
     batches: Vec<BatchRequest>,
     state: &mut LabCrawlState,
     summary: &mut CrawlSummary,
 ) {
-    for batch in batches {
+    let mut batches = batches.into_iter();
+    while let Some(batch) = batches.next() {
         match client.batch(&batch).await {
             Ok(r) => {
                 for m in &batch.upsert {
@@ -222,6 +225,12 @@ async fn push(
                 summary.indexed += r.upserted as usize;
                 summary.skipped += r.unchanged as usize;
                 summary.deleted += batch.delete_keys.len();
+            }
+            Err(e) if is_no_meilisearch(&e) => {
+                tracing::warn!("Lab crawl stopped: {e:#}");
+                for b in std::iter::once(batch).chain(batches.by_ref()) {
+                    summary.errors += b.upsert.len() + b.delete_keys.len();
+                }
             }
             Err(e) => {
                 tracing::warn!(
@@ -369,6 +378,7 @@ pub async fn watch(cfg: Config, client: LabClient) -> Result<()> {
 mod tests {
     use super::*;
     use crate::lab::client::tests::{spawn_mock, token_client};
+    use std::sync::atomic::Ordering;
 
     fn mem(n: usize, bytes: usize) -> NewMemory {
         NewMemory {
@@ -468,5 +478,22 @@ mod tests {
             last["delete_keys"][0],
             repo.join("CLAUDE.md").to_string_lossy().as_ref()
         );
+    }
+
+    #[tokio::test]
+    async fn a_project_without_meilisearch_stops_the_pass_at_the_first_refusal() {
+        let (base, mock) = spawn_mock("sxat_t").await;
+        *mock.no_meilisearch.lock().unwrap() = true;
+        let client = token_client(&base, "sxat_t");
+        let ups: Vec<_> = (0..250).map(|i| mem(i, 10)).collect();
+        let batches = plan_batches(ups, vec!["/gone".into()]);
+        assert_eq!(batches.len(), 3);
+        let mut state = LabCrawlState::default();
+        let mut summary = CrawlSummary::default();
+        push(&client, batches, &mut state, &mut summary).await;
+        assert_eq!(mock.batch_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(summary.errors, 251);
+        assert_eq!(summary.indexed, 0);
+        assert!(state.files.is_empty());
     }
 }
