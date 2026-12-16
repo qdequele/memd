@@ -30,9 +30,10 @@ pub const RELOGIN_HINT: &str = "run `memd login` again";
 /// What to do when the sign-in itself is refused for good (`invalid_grant`).
 pub const SIGN_IN_AGAIN_HINT: &str =
     "run `memd login` again and pick the Lab project memd should work in";
-/// The start of the Lab's answer when the project has no usable
-/// Meilisearch (`MemoryAccess::NO_INSTANCE`, a 400 `validation_error`).
-const NO_MEILISEARCH_PREFIX: &str = "Memory needs the project's Meilisearch";
+/// The Lab's error code when the project has no usable Meilisearch
+/// (`MemoryAccess::NO_INSTANCE`, a 422 on the Memory routes). Matched on the
+/// code, whatever the status or the message.
+const NO_MEILISEARCH_CODE: &str = "meilisearch_required";
 /// What to do about it.
 pub const NO_MEILISEARCH_HINT: &str =
     "attach a Meilisearch (with an API key) to this project in the Lab console, then try again";
@@ -594,7 +595,7 @@ fn api_error(status: StatusCode, body: &str) -> LabError {
         401 => {
             message = format!("the login was rejected ({message}) — {RELOGIN_HINT}");
         }
-        400 if message.starts_with(NO_MEILISEARCH_PREFIX) => {
+        _ if code.as_deref() == Some(NO_MEILISEARCH_CODE) => {
             message = format!("{message} — {NO_MEILISEARCH_HINT}");
         }
         502 if !message.contains("Meilisearch") => {
@@ -612,7 +613,7 @@ fn api_error(status: StatusCode, body: &str) -> LabError {
 /// Whether `e` says the Lab project has no usable Meilisearch.
 pub fn is_no_meilisearch(e: &anyhow::Error) -> bool {
     e.downcast_ref::<LabError>()
-        .is_some_and(|l| l.status == 400 && l.message.starts_with(NO_MEILISEARCH_PREFIX))
+        .is_some_and(|l| l.code.as_deref() == Some(NO_MEILISEARCH_CODE))
 }
 
 /// A failed refresh. `invalid_grant` is final (the connection was ended, its
@@ -763,9 +764,9 @@ pub(crate) mod tests {
                         return unauthorized();
                     }
                     if *m.no_meilisearch.lock().unwrap() {
-                        return (StatusCode::BAD_REQUEST, Json(json!({
+                        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
                             "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
-                            "code": "validation_error"
+                            "code": "meilisearch_required"
                         })));
                     }
                     if b.get("content").and_then(|c| c.as_str()).unwrap_or("").is_empty() {
@@ -809,9 +810,9 @@ pub(crate) mod tests {
                     }
                     m.batch_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     if *m.no_meilisearch.lock().unwrap() {
-                        return (StatusCode::BAD_REQUEST, Json(json!({
+                        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
                             "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
-                            "code": "validation_error"
+                            "code": "meilisearch_required"
                         })));
                     }
                     let up = b["upsert"].as_array().map(|a| a.len()).unwrap_or(0);
@@ -1105,6 +1106,7 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(is_no_meilisearch(&e), "{e}");
+        assert_eq!(lab_status(&e), Some(422));
         let text = e.to_string();
         assert!(
             text.contains("Memory needs the project's Meilisearch"),
@@ -1115,6 +1117,30 @@ pub(crate) mod tests {
         *mock.no_meilisearch.lock().unwrap() = false;
         let e = c.save(&NewMemory::default()).await.unwrap_err();
         assert!(!is_no_meilisearch(&e));
+        assert!(!e.to_string().contains(NO_MEILISEARCH_HINT), "{e}");
+    }
+
+    #[test]
+    fn the_code_not_the_status_or_the_message_says_no_meilisearch() {
+        let required = |status: u16, error: &str| {
+            let body = json!({"error": error, "code": "meilisearch_required"}).to_string();
+            let e = anyhow::Error::new(api_error(StatusCode::from_u16(status).unwrap(), &body));
+            (is_no_meilisearch(&e), e.to_string())
+        };
+        for status in [400, 422, 409] {
+            let (yes, text) = required(status, "The project has no Meilisearch: set it up first");
+            assert!(yes, "{status}: {text}");
+            assert!(text.contains(NO_MEILISEARCH_HINT), "{status}: {text}");
+        }
+        // The old message under another code is not it.
+        let body = json!({
+            "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
+            "code": "validation_error"
+        })
+        .to_string();
+        let e = anyhow::Error::new(api_error(StatusCode::BAD_REQUEST, &body));
+        assert!(!is_no_meilisearch(&e));
+        assert!(!e.to_string().contains(NO_MEILISEARCH_HINT), "{e}");
     }
 
     #[tokio::test]
