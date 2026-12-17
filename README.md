@@ -157,9 +157,9 @@ weakest → strongest (all set up by `memd setup`):
 
 ## ☁️ Meilisearch Lab mode
 
-memd can also keep your memory in your team's **Meilisearch Lab** Memory
+memd can also keep your memory in the Memory of a **Meilisearch Lab** project
 instead of a local engine, so what one teammate's agent learns about a
-repository, everyone's agent recalls.
+repository, the agent of everyone who uses the same project recalls.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/qdequele/memd/main/scripts/install.sh | MEMD_LAB=1 bash
@@ -174,11 +174,16 @@ code to enter on any device instead. `memd login --device` (or
 `MEMD_LAB_DEVICE=1` for the installer) forces the code sign-in,
 `memd login --browser` the browser one.
 
+On the Lab's consent page you pick the team and the **project**: one sign-in
+is one project, for every repository on the machine. `memd status` names it;
+run `memd login` again to pick another one.
+
 What changes:
 
 - **No local Meilisearch.** The daemon keeps the MCP endpoint, hooks and
   self-update, but stores and searches memories through the Lab API.
-- **Personal vs team.** Memories are **shared with the team** unless saved as
+- **Personal vs team.** Memories are **shared with the team members who use
+  the project** unless saved as
   personal (`visibility: "personal"` in MCP, `memd add --visibility personal`).
   Preferences and `global` memories are personal by default.
 - **Portable scopes.** A project path becomes its git `origin` remote
@@ -189,8 +194,8 @@ What changes:
 - **Local-only features** (entities, relations, history, engine commands) are
   not available yet in Lab mode.
 
-**Privacy:** in Lab mode memories leave your machine and are stored in your
-team's Meilisearch instance. Personal memories are private in the Lab's API,
+**Privacy:** in Lab mode memories leave your machine and are stored in the Lab
+project's Meilisearch. Personal memories are private in the Lab's API,
 but anyone holding that instance's API key can read the whole index. Never save
 secrets.
 
@@ -213,7 +218,7 @@ memd add --file <path> --note "<desc>"        Annotate an important file
 memd search "<query>" [--type --since --semantic-ratio --limit]
 memd forget <id>
 memd login [--url <lab url>] [--device|--browser]
-                                              Sign in to Meilisearch Lab (OAuth), switch to Lab mode
+                                              Sign in to a Meilisearch Lab project (OAuth), switch to Lab mode
                                               (--device: with a code, for a machine with no browser)
 memd logout                                   Back to local mode
 
@@ -285,7 +290,7 @@ Types: `fact`, `preference`, `decision`, `task`, `project_overview`,
 Local-first by design. Meilisearch is bound to `127.0.0.1` with a local-only key, and
 embeddings are computed on-device. Nothing leaves your machine unless you explicitly
 switch to a remote embedder or turn on [Meilisearch Lab mode](#️-meilisearch-lab-mode),
-where memories are stored in your team's Meilisearch instance. The crawler skips excluded dirs and denylisted files
+where memories are stored in the Meilisearch of a Lab project. The crawler skips excluded dirs and denylisted files
 (`.env`, keys) so secrets are never indexed.
 
 ---

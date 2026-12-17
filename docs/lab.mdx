@@ -1,13 +1,13 @@
 ---
 title: Meilisearch Lab mode
-description: "Keep memd's memory in your team's Meilisearch Lab Memory."
+description: "Keep memd's memory in the Memory of a Meilisearch Lab project."
 ---
 
 By default memd runs its own Meilisearch on your machine. In **Lab mode** the
 local daemon becomes a client of the [Meilisearch Lab](https://lab.meilisearch.com)
-Memory service instead: the same memory store, held in your team's Meilisearch
-instance, behind the Lab's API. What one teammate's agent saves about a
-repository, every teammate's agent recalls.
+Memory service instead: the same memory store, held in the Meilisearch of one
+**Lab project** of your team, behind the Lab's API. What one teammate's agent
+saves about a repository, every teammate who uses the same project recalls.
 
 ## Install
 
@@ -31,18 +31,44 @@ By default `memd login` opens the Lab's consent page in the browser and
 receives the authorization on a loopback port, so the browser must run on the
 same machine. On a machine with no browser it signs in with a code instead
 (OAuth device authorization): it prints a link and a short code, you open the
-link on any device (your laptop, your phone), sign in, pick the team and enter
-the code, and memd, which polls the Lab meanwhile, gets its tokens. memd picks
+link on any device (your laptop, your phone), sign in, enter the code and pick
+the team and the project, and memd, which polls the Lab meanwhile, gets its
+tokens. memd picks
 the code on its own in an SSH session (`SSH_CONNECTION` or `SSH_TTY` set) and
 on Linux with no display (neither `DISPLAY` nor `WAYLAND_DISPLAY` set), and
 says so. `--device` forces it, `--browser` forces the browser. The code expires
 after 10 minutes; Ctrl-C stops the wait and saves nothing. A Lab too old to
 offer the code gets the browser sign-in, with a note.
 
-Either way memd then stores the tokens, turns `[lab] enabled` on, prints
-whether your team's Memory is on and whether it accepts personal and team
+Either way memd then stores the tokens, turns `[lab] enabled` on, prints the
+project, whether its Memory is on and whether it accepts personal and team
 memories, and restarts the daemon if it is running. Access tokens refresh
 automatically; when the refresh fails memd says to run `memd login` again.
+When the Lab refuses the sign-in for good (the connection was removed in the
+Lab, its project was deleted, or it was made before Lab projects existed),
+memd says to sign in again and pick a project.
+
+## One project per memd
+
+A Lab connection acts in exactly **one project**, the one picked on the
+consent page: every memory memd saves, recalls, lists or forgets is that
+project's, whatever repository the agent works in. Memory turns itself on in
+the project at the first call; it needs the project's Meilisearch, so a
+project without one (or with one the Lab cannot reach) answers an error, and
+memd tells you to attach a Meilisearch to the project in the Lab console.
+
+`memd status`, `memd doctor` and the MCP server's instructions name the
+project (its name and its ref). To work in another project, sign in again and
+pick it:
+
+```sh
+memd login            # pick the other project on the consent page
+```
+
+The new sign-in replaces the old one (whose tokens memd revokes) and memd
+pushes the crawled files again, into the new project. `memd logout` followed
+by `memd login` does the same. One memd works in one project at a time: several
+projects on one machine, chosen per repository, are not supported yet.
 
 The sign-in is OAuth only. memd acts as the person who signed in, which is
 what keeps personal memories personal: there is no API-key login.
@@ -51,8 +77,8 @@ what keeps personal memories personal: there is no API-key login.
 
 | | Local mode | Lab mode |
 |---|---|---|
-| Storage | Meilisearch on `127.0.0.1` | Your team's Meilisearch instance, through the Lab API |
-| Who reads it | You | Your team (team memories), you (personal memories) |
+| Storage | Meilisearch on `127.0.0.1` | The Lab project's Meilisearch, through the Lab API |
+| Who reads it | You | The team members who use the project (team memories), you (personal memories) |
 | Scope | Absolute project path | The repository's git remote, e.g. `github.com/org/repo` |
 | Crawler | On, into the local index | On, as personal memories (`[lab] crawl = false` turns it off) |
 | Entities, relations, history | Yes | Not yet |
@@ -60,14 +86,14 @@ what keeps personal memories personal: there is no API-key login.
 
 The MCP endpoint, the session-start (`memd context`) and end-of-turn
 (`memd capture`) hooks, the agent directives and memd's self-update are the
-same in both modes. `memd status` shows the mode, the Lab URL, whether the
-login is valid, the Memory settings and counts; `memd doctor` checks the
-login and that the Lab is reachable.
+same in both modes. `memd status` shows the mode, the Lab URL, the project,
+whether the login is valid, the Memory settings and counts; `memd doctor`
+checks the login, the project and that the Lab is reachable.
 
 ## Personal and team memories
 
 Every memory is **personal** (only you can read it through the Lab) or
-**team** (every member of the team can).
+**team** (every member of the team who uses the same Lab project can).
 
 - Agents pass `visibility: "personal"` or `"team"` to `save_memory`;
   `memd add --visibility personal|team` does the same from the CLI.
@@ -97,15 +123,17 @@ deny globs and size limit as in local mode, and pushes each file as a **personal
 replaces its memory, a deleted file deletes it). A local state file
 (`lab-crawl-state.json`) keeps unchanged files from being sent again.
 
-Crawled files leave this machine: they are stored in your team's Meilisearch
-instance, where only you read them through the Lab. To keep them local, set
+Crawled files leave this machine: they are stored in the Lab project's
+Meilisearch, where only you read them through the Lab. A project without a
+Meilisearch refuses them: the pass stops at the first refusal and the log says
+what to do. To keep them local, set
 `[lab] crawl = false`; the crawler then does not run in Lab mode. Signed out,
 memd crawls into its local index as before.
 
 ## Privacy
 
-In Lab mode **memories leave your machine** and are stored in your team's
-Meilisearch instance. Personal memories are private in the Lab's API, but
+In Lab mode **memories leave your machine** and are stored in the Lab
+project's Meilisearch. Personal memories are private in the Lab's API, but
 anyone holding that Meilisearch instance's API key can read the whole index,
 personal memories included. Never save secrets, credentials or customer data
 in memory.

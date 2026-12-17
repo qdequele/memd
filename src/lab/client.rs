@@ -6,8 +6,12 @@
 //! with other memd processes) and re-read the credentials file first: the Lab
 //! rotates refresh tokens and revokes the whole connection when a consumed one
 //! is presented again.
+//!
+//! The token acts in one Lab project (picked at sign-in); the routes take no
+//! project or instance. `GET /memory` names the project, which the client
+//! keeps for the MCP instructions and the status output.
 
-use super::credentials::{AuthKind, Credentials};
+use super::credentials::{AuthKind, Credentials, LabProject};
 use super::oauth;
 use anyhow::{Context, Result};
 use reqwest::{Method, StatusCode};
@@ -23,6 +27,18 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// Refresh this many seconds before the access token expires.
 const EXPIRY_MARGIN: i64 = 60;
 pub const RELOGIN_HINT: &str = "run `memd login` again";
+/// What to do when the sign-in itself is refused for good (`invalid_grant`).
+pub const SIGN_IN_AGAIN_HINT: &str =
+    "run `memd login` again and pick the Lab project memd should work in";
+/// The Lab's error code when the project has no usable Meilisearch
+/// (`MemoryAccess::NO_INSTANCE`, a 422 on the Memory routes). Matched on the
+/// code, whatever the status or the message.
+const NO_MEILISEARCH_CODE: &str = "meilisearch_required";
+/// What to do about it.
+pub const NO_MEILISEARCH_HINT: &str =
+    "attach a Meilisearch (with an API key) to this project in the Lab console, then try again";
+/// How long the MCP `initialize` waits for `GET /memory` to name the project.
+const PROJECT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// An error answered by the Lab API (`{"error", "code"}`).
 #[derive(Debug, Clone)]
@@ -61,14 +77,16 @@ pub struct LastFailure {
     pub code: Option<String>,
 }
 
-/// `GET /memory`.
+/// `GET /memory`: the Memory of the token's Lab project. Off until the
+/// first call turns it on; `can_enable` false when the project has no usable
+/// Meilisearch.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemorySettings {
     pub enabled: bool,
     pub can_enable: Option<bool>,
-    pub instance_id: Option<Value>,
-    pub instance_name: Option<String>,
+    /// The Lab project this connection acts in.
+    pub project: Option<LabProject>,
     pub index_uid: Option<String>,
     pub allow_personal: Option<bool>,
     pub allow_team: Option<bool>,
@@ -278,6 +296,9 @@ pub struct LabClient {
     auth: Arc<Mutex<AuthState>>,
     /// Where refreshed tokens are persisted (None: memory only, tests).
     creds_path: Option<PathBuf>,
+    /// The Lab project, as the Lab last named it (from the credentials
+    /// until a `GET /memory` answers).
+    project: Arc<Mutex<Option<LabProject>>>,
 }
 
 impl std::fmt::Debug for LabClient {
@@ -292,6 +313,7 @@ impl LabClient {
     /// A client for `base_url`. With `creds` None, every call fails with a
     /// "run `memd login`" error (the daemon still serves MCP).
     pub fn new(base_url: &str, creds: Option<Credentials>, creds_path: Option<PathBuf>) -> Self {
+        let project = creds.as_ref().and_then(|c| c.project.clone());
         Self {
             http: reqwest::Client::builder()
                 .timeout(TIMEOUT)
@@ -300,6 +322,7 @@ impl LabClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             auth: Arc::new(Mutex::new(AuthState { creds })),
             creds_path,
+            project: Arc::new(Mutex::new(project)),
         }
     }
 
@@ -376,11 +399,7 @@ impl LabClient {
         };
         let tokens = oauth::refresh(&endpoint, creds.client_id.as_deref(), refresh.expose())
             .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "your Meilisearch Lab login could not be refreshed ({e:#}) — {RELOGIN_HINT}"
-                )
-            })?;
+            .map_err(refresh_error)?;
         oauth::apply_tokens(creds, tokens, now);
         creds.token_endpoint = Some(endpoint);
         if let Some(path) = &self.creds_path {
@@ -453,8 +472,23 @@ impl LabClient {
         serde_json::from_str(raw).with_context(|| format!("unexpected Lab response for {path}"))
     }
 
+    /// `GET /memory`; remembers the project it names.
     pub async fn settings(&self) -> Result<MemorySettings> {
-        self.call(Method::GET, "/memory", None, None).await
+        let s: MemorySettings = self.call(Method::GET, "/memory", None, None).await?;
+        if let Some(p) = &s.project {
+            *self.project.lock().await = Some(p.clone());
+        }
+        Ok(s)
+    }
+
+    /// The Lab project this connection acts in: asked of the Lab (briefly),
+    /// else the one it last named, else the one remembered at sign-in.
+    pub async fn project(&self) -> Option<LabProject> {
+        if self.auth_kind().await == AuthKind::None {
+            return None;
+        }
+        let _ = tokio::time::timeout(PROJECT_LOOKUP_TIMEOUT, self.settings()).await;
+        self.project.lock().await.clone()
     }
 
     pub async fn save(&self, memory: &NewMemory) -> Result<SaveResponse> {
@@ -561,13 +595,42 @@ fn api_error(status: StatusCode, body: &str) -> LabError {
         401 => {
             message = format!("the login was rejected ({message}) — {RELOGIN_HINT}");
         }
-        502 => message = format!("the team's Meilisearch instance failed: {message}"),
+        _ if code.as_deref() == Some(NO_MEILISEARCH_CODE) => {
+            message = format!("{message} — {NO_MEILISEARCH_HINT}");
+        }
+        502 if !message.contains("Meilisearch") => {
+            message = format!("the project's Meilisearch failed: {message}");
+        }
         _ => {}
     }
     LabError {
         status: status.as_u16(),
         code,
         message,
+    }
+}
+
+/// Whether `e` says the Lab project has no usable Meilisearch.
+pub fn is_no_meilisearch(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<LabError>()
+        .is_some_and(|l| l.code.as_deref() == Some(NO_MEILISEARCH_CODE))
+}
+
+/// A failed refresh. `invalid_grant` is final (the connection was ended, its
+/// project deleted, or it predates Lab projects): only a new sign-in helps.
+fn refresh_error(e: anyhow::Error) -> anyhow::Error {
+    if oauth::oauth_error_code(&e) == Some("invalid_grant") {
+        let why = e
+            .downcast_ref::<oauth::OAuthError>()
+            .map(|o| o.detail.clone())
+            .unwrap_or_default();
+        anyhow::anyhow!(
+            "your Meilisearch Lab sign-in is no longer valid ({why}) — {SIGN_IN_AGAIN_HINT}"
+        )
+    } else {
+        anyhow::anyhow!(
+            "your Meilisearch Lab login could not be refreshed ({e:#}) — {RELOGIN_HINT}"
+        )
     }
 }
 
@@ -644,6 +707,15 @@ pub(crate) mod tests {
         pub valid_token: StdMutex<String>,
         pub requests: StdMutex<Vec<(String, Value)>>,
         pub refreshes: StdMutex<u32>,
+        /// Answer like a project with no usable Meilisearch.
+        pub no_meilisearch: StdMutex<bool>,
+        /// `POST /memory/memories/batch` calls, refused ones included.
+        pub batch_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    /// The Lab project the mock's token acts in.
+    pub fn project_json() -> Value {
+        json!({"id": "0b6c4f7e-0000-4000-8000-000000000001", "ref": "abcdefghijkl", "name": "Backend"})
     }
 
     pub type Shared = Arc<Mock>;
@@ -673,10 +745,15 @@ pub(crate) mod tests {
                     if !authorized(&m, &h) {
                         return unauthorized();
                     }
+                    if *m.no_meilisearch.lock().unwrap() {
+                        return (StatusCode::OK, Json(json!({
+                            "enabled": false, "can_enable": false, "project": project_json()
+                        })));
+                    }
                     (StatusCode::OK, Json(json!({
-                        "enabled": true, "instance_id": 7, "instance_name": "prod",
-                        "index_uid": "memories", "allow_personal": true, "allow_team": true,
-                        "semantic": true, "semantic_error": null, "last_failure": null
+                        "enabled": true, "index_uid": "lab-memory", "allow_personal": true,
+                        "allow_team": true, "auto_link": false, "semantic": true,
+                        "semantic_error": null, "last_failure": null, "project": project_json()
                     })))
                 }),
             )
@@ -685,6 +762,12 @@ pub(crate) mod tests {
                 post(|State(m): State<Shared>, h: HeaderMap, Json(b): Json<Value>| async move {
                     if !authorized(&m, &h) {
                         return unauthorized();
+                    }
+                    if *m.no_meilisearch.lock().unwrap() {
+                        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+                            "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
+                            "code": "meilisearch_required"
+                        })));
                     }
                     if b.get("content").and_then(|c| c.as_str()).unwrap_or("").is_empty() {
                         return (StatusCode::BAD_REQUEST, Json(json!({"error": "content is required", "code": "validation_error"})));
@@ -724,6 +807,13 @@ pub(crate) mod tests {
                 post(|State(m): State<Shared>, h: HeaderMap, Json(b): Json<Value>| async move {
                     if !authorized(&m, &h) {
                         return unauthorized();
+                    }
+                    m.batch_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if *m.no_meilisearch.lock().unwrap() {
+                        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+                            "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
+                            "code": "meilisearch_required"
+                        })));
                     }
                     let up = b["upsert"].as_array().map(|a| a.len()).unwrap_or(0);
                     let del = b["delete_keys"].as_array().map(|a| a.len()).unwrap_or(0);
@@ -782,7 +872,7 @@ pub(crate) mod tests {
                     if form.get("grant_type").map(String::as_str) != Some("refresh_token")
                         || form.get("refresh_token").map(String::as_str) != Some("sxrt_old")
                     {
-                        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant", "error_description": "Refresh token has been revoked"})));
+                        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant", "error_description": "The connection's user, team or project is no longer active"})));
                     }
                     *m.refreshes.lock().unwrap() += 1;
                     *m.valid_token.lock().unwrap() = "sxat_new".into();
@@ -835,6 +925,7 @@ pub(crate) mod tests {
             access_token: Some(Secret::new("sxat_old")),
             refresh_token: Some(Secret::new("sxrt_old")),
             expires_at: Some(expires_at),
+            project: None,
         }
     }
 
@@ -846,6 +937,7 @@ pub(crate) mod tests {
         let s = c.settings().await.unwrap();
         assert!(s.enabled);
         assert_eq!(s.allow_team, Some(true));
+        assert_eq!(s.project.unwrap().label(), "Backend (abcdefghijkl)");
 
         let saved = c
             .save(&NewMemory {
@@ -977,12 +1069,104 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_refresh_says_to_log_in_again() {
+    async fn a_refused_sign_in_says_to_sign_in_again_and_pick_a_project() {
+        // A connection the Lab no longer knows (ended, its project deleted,
+        // or made before Lab projects): the refresh is an invalid_grant.
         let (base, _) = spawn_mock("sxat_other").await;
         let mut creds = oauth_creds(&base, 0);
         creds.refresh_token = Some(Secret::new("sxrt_revoked"));
         let c = LabClient::new(&base, Some(creds), None);
         let e = c.settings().await.unwrap_err().to_string();
-        assert!(e.contains("memd login"), "{e}");
+        assert!(e.contains("no longer valid"), "{e}");
+        assert!(e.contains("project is no longer active"), "{e}");
+        assert!(e.contains(SIGN_IN_AGAIN_HINT), "{e}");
+
+        // A refresh that fails otherwise (Lab unreachable) keeps the old text.
+        let mut creds = oauth_creds("http://127.0.0.1:9", 0);
+        creds.lab_url = base.clone();
+        let c = LabClient::new(&base, Some(creds), None);
+        let e = c.settings().await.unwrap_err().to_string();
+        assert!(e.contains("could not be refreshed"), "{e}");
+        assert!(!e.contains("no longer valid"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_project_without_meilisearch_says_what_to_do() {
+        let (base, mock) = spawn_mock("sxat_test").await;
+        *mock.no_meilisearch.lock().unwrap() = true;
+        let c = token_client(&base, "sxat_test");
+        let s = c.settings().await.unwrap();
+        assert!(!s.enabled);
+        assert_eq!(s.can_enable, Some(false));
+        let e = c
+            .save(&NewMemory {
+                content: "x".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert!(is_no_meilisearch(&e), "{e}");
+        assert_eq!(lab_status(&e), Some(422));
+        let text = e.to_string();
+        assert!(
+            text.contains("Memory needs the project's Meilisearch"),
+            "{text}"
+        );
+        assert!(text.contains(NO_MEILISEARCH_HINT), "{text}");
+        // Other validation errors are left alone.
+        *mock.no_meilisearch.lock().unwrap() = false;
+        let e = c.save(&NewMemory::default()).await.unwrap_err();
+        assert!(!is_no_meilisearch(&e));
+        assert!(!e.to_string().contains(NO_MEILISEARCH_HINT), "{e}");
+    }
+
+    #[test]
+    fn the_code_not_the_status_or_the_message_says_no_meilisearch() {
+        let required = |status: u16, error: &str| {
+            let body = json!({"error": error, "code": "meilisearch_required"}).to_string();
+            let e = anyhow::Error::new(api_error(StatusCode::from_u16(status).unwrap(), &body));
+            (is_no_meilisearch(&e), e.to_string())
+        };
+        for status in [400, 422, 409] {
+            let (yes, text) = required(status, "The project has no Meilisearch: set it up first");
+            assert!(yes, "{status}: {text}");
+            assert!(text.contains(NO_MEILISEARCH_HINT), "{status}: {text}");
+        }
+        // The old message under another code is not it.
+        let body = json!({
+            "error": "Memory needs the project's Meilisearch, reachable and with an API key: set it up first.",
+            "code": "validation_error"
+        })
+        .to_string();
+        let e = anyhow::Error::new(api_error(StatusCode::BAD_REQUEST, &body));
+        assert!(!is_no_meilisearch(&e));
+        assert!(!e.to_string().contains(NO_MEILISEARCH_HINT), "{e}");
+    }
+
+    #[tokio::test]
+    async fn the_project_comes_from_the_lab_then_from_the_sign_in() {
+        let (base, _) = spawn_mock("sxat_test").await;
+        let c = token_client(&base, "sxat_test");
+        assert_eq!(c.project().await.unwrap().r#ref, "abcdefghijkl");
+
+        // The Lab is unreachable: the project remembered at sign-in.
+        let remembered = LabProject {
+            id: "p".into(),
+            r#ref: "zzzzzzzzzzzz".into(),
+            name: "Old".into(),
+        };
+        let c = LabClient::new(
+            "http://127.0.0.1:9",
+            Some(Credentials {
+                lab_url: "http://127.0.0.1:9".into(),
+                access_token: Some(Secret::new("t")),
+                project: Some(remembered.clone()),
+                ..Default::default()
+            }),
+            None,
+        );
+        assert_eq!(c.project().await, Some(remembered));
+        // Not signed in: no project.
+        assert_eq!(LabClient::new(&base, None, None).project().await, None);
     }
 }

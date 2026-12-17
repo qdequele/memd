@@ -7,11 +7,15 @@
 //! the local engine understands (`entities`, `relations`, `entity`, …) are
 //! accepted and ignored, so agents prompted for local mode keep working.
 //! Every `scope` argument is mapped to a portable scope first.
+//!
+//! The connection acts in one Lab project; `initialize` names it in the
+//! instructions (from `GET /memory`, else the one remembered at sign-in).
 
 use super::protocol::{
     PROTOCOL_VERSION, SERVER_NAME, err, ok, str_array, str_field, tool_error, tool_text,
 };
 use crate::lab::client::{LabClient, ListQuery, MemoryPatch, NewMemory, SearchRequest};
+use crate::lab::credentials::LabProject;
 use crate::lab::scope::portable_scope;
 use crate::memory::MemoryType;
 use serde_json::{Value, json};
@@ -21,7 +25,7 @@ pub async fn handle_message(client: &LabClient, msg: Value) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     match method {
-        "initialize" => Some(ok(id, initialize_result())),
+        "initialize" => Some(ok(id, initialize_result(client.project().await.as_ref()))),
         "ping" => Some(ok(id, json!({}))),
         "tools/list" => Some(ok(id, json!({ "tools": tool_defs() }))),
         "tools/call" => Some(handle_tool_call(client, id, params).await),
@@ -29,12 +33,23 @@ pub async fn handle_message(client: &LabClient, msg: Value) -> Option<Value> {
     }
 }
 
-const SERVER_INSTRUCTIONS: &str = "\
-memd is your persistent long-term memory, stored in your team's Meilisearch \
-Lab Memory and shared with every LLM tool you use. Memories are SHARED WITH \
-YOUR TEAM unless saved with `visibility: \"personal\"`.
+/// Where the memories live, for the instructions' first sentence.
+fn where_line(project: Option<&LabProject>) -> String {
+    let project = match project {
+        Some(p) => format!("the Meilisearch Lab project {}", p.label()),
+        None => "your Meilisearch Lab project".to_string(),
+    };
+    format!(
+        "memd is your persistent long-term memory, stored in the Memory of {project} \
+and shared with every LLM tool you use. Memories are SHARED WITH THE TEAM \
+MEMBERS WHO USE THIS PROJECT unless saved with `visibility: \"personal\"`. \
+This memd works in this one project for every repository; the user switches \
+project with `memd login`.\n\n"
+    )
+}
 
-- RECALL FIRST: before starting a task or answering from assumed context, call \
+const SERVER_INSTRUCTIONS: &str =
+    "- RECALL FIRST: before starting a task or answering from assumed context, call \
 `get_memory` with the user's goal and `scope` set to the project root path. \
 Recall includes the project's parent scopes and `global`.
 - SAVE WHAT OUTLIVES THE SESSION: decisions (with the why), conventions, \
@@ -51,24 +66,24 @@ what only matters to the current conversation. Search before saving and \
 - Results are lightweight rows with a snippet; call `read_memory(id)` for the \
 full text, `list_memories` to browse, `stats` for an overview.";
 
-fn initialize_result() -> Value {
+fn initialize_result(project: Option<&LabProject>) -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-        "instructions": SERVER_INSTRUCTIONS
+        "instructions": format!("{}{SERVER_INSTRUCTIONS}", where_line(project))
     })
 }
 
 const TYPES: &str = "fact, preference, decision, task, project_overview, agent_instruction, file_annotation, code_note, reference.";
 
 pub(crate) fn tool_defs() -> Value {
-    let visibility = json!({ "type": "string", "enum": ["personal", "team"], "description": "'team' (every member of the team can read it) or 'personal' (only you). Omitted: personal for preferences and global memories, team otherwise. Memories in a project without a git remote are always personal." });
+    let visibility = json!({ "type": "string", "enum": ["personal", "team"], "description": "'team' (every team member who uses this Lab project can read it) or 'personal' (only you). Omitted: personal for preferences and global memories, team otherwise. Memories in a project without a git remote are always personal." });
     let visibility_filter = json!({ "type": "string", "enum": ["personal", "team"], "description": "Only personal or only team memories." });
     json!([
         {
             "name": "save_memory",
-            "description": "Persist a memory in the team's Lab Memory so any LLM tool (yours or a teammate's, for team memories) can recall it later. Identical content is not saved twice. Never save secrets.",
+            "description": "Persist a memory in the Lab project's Memory so any LLM tool (yours or a teammate's, for team memories) can recall it later. Identical content is not saved twice. Never save secrets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -377,10 +392,27 @@ mod tests {
 
     #[test]
     fn instructions_say_shared_with_the_team_and_no_secrets() {
-        let i = initialize_result();
+        let i = initialize_result(None);
         let text = i["instructions"].as_str().unwrap();
         assert!(text.contains("SHARED WITH") && text.contains("personal"));
         assert!(text.contains("NEVER SAVE SECRETS"));
+        assert!(text.contains("your Meilisearch Lab project"), "{text}");
+        assert!(text.starts_with("memd is your persistent long-term memory"));
+    }
+
+    #[tokio::test]
+    async fn initialize_names_the_connected_project() {
+        let (base, _) = spawn_mock("sxat_t").await;
+        let client = token_client(&base, "sxat_t");
+        let msg = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}});
+        let resp = handle_message(&client, msg).await.unwrap();
+        let text = resp["result"]["instructions"].as_str().unwrap();
+        assert!(
+            text.contains("the Meilisearch Lab project Backend (abcdefghijkl)"),
+            "{text}"
+        );
+        assert!(text.contains("TEAM MEMBERS WHO USE THIS PROJECT"), "{text}");
+        assert!(text.contains("`memd login`"), "{text}");
     }
 
     #[test]
