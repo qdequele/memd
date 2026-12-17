@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0](https://github.com/qdequele/memd/compare/v0.5.0...v0.6.0) (2026-12-17)
+
+
+### Features
+
+* **lab:** one sign-in is one Lab project ([9860da7](https://github.com/qdequele/memd/commit/9860da71913e41b028f680ee3e92d23a6aed0aca))
+* **lab:** one sign-in is one Lab project ([f8ff668](https://github.com/qdequele/memd/commit/f8ff668cc1b48b941cc258fb5b900ec9119317f6))
+* **lab:** the crawler is on by default in Lab mode ([ae771b4](https://github.com/qdequele/memd/commit/ae771b4a9ff2215ea58f4cdde06f2bfacb9a61ca))
+* **lab:** the crawler is on by default in Lab mode ([f12ddfa](https://github.com/qdequele/memd/commit/f12ddfa92e9b6c0b733892ec7d7d49d3c1ddd6b8))
+
+
+### Bug Fixes
+
+* **lab:** recognise a project without Meilisearch by the meilisearch_required code ([a8ae448](https://github.com/qdequele/memd/commit/a8ae448392f597f4ec3d0f1c3288ed1ad51f81a8))
+
 ## [0.5.0](https://github.com/qdequele/memd/compare/v0.4.1...v0.5.0) (2026-12-01)
 
 
